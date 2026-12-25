@@ -124,12 +124,130 @@ against the 26.1.2 bytecode. There are no decompiled sources: use `javap -c -p` 
   - Both: you end on the sword.
   - Passed 2026-11-11 (1 tick apart).
 
+**Both videos' stun slam, verified (user, 2026-11-11: "the way video 1 says ... combining it with the
+way video 2 says ... verify both methods").** `gametest mace -parts stun` runs 7 scenarios. Each
+checks the wire (axe hit, mace exactly 1 tick later, no tick with two attacks) and that you end
+on the right slot:
+- Corzen "hold anything before": trigger runs starting from a sword, a wind charge, an empty hand,
+  and the axe itself (`A | S7 A | S0`, no swap needed).
+- XCOW "any height": 6, 12 and 20 blocks.
+- Corzen's pre-click (trick 4): one click while still out of reach.
+- XCOW by hand: the test presses the axe key + click itself, and MaceAssist adds only the mace and
+  leaves you on the axe.
+- The backstab (no axe).
+All passed 2026-11-11, every one with the mace 1 tick after the axe.
+
+**What each video's elements map to in the code:**
+- XCOW 2 ticks, inputs registering at the tick end: StunSlamPlan + `slamAxeTick`.
+- "Never 2 clicks in a tick": each attack is in its own tick, and `PacketOrder` gates the slot
+  change.
+- Tick lockout: `handleKeybinds` order, by hand.
+- Hit timing: ticks, not milliseconds.
+- Practice: the "Stun slam feedback" chat line ("mace 1 tick after the axe - perfect", or why not).
+- Crosshair placement (opt-in "Slam crosshair placement"): `computeSlamPitch` simulates your fall
+  with vanilla air physics and turns the pitch to whichever pitch keeps the crosshair on the target
+  for the most ticks.
+- Corzen's axe key + LMB then mace key + LMB: the same plan.
+- Pre-click: `tryPreClick`/`tickPreClick`. Only a click that hits nothing (not a block) while
+  falling onto a blockable shield within 8 blocks is held, for 5 ticks (~250 ms), and only if an
+  axe and the swap settings allow the slam.
+- Spear stun slam: "Spear reach swap" by hand, "Trigger spear reach" for the bot.
+- The pitch-turning features (crosshair placement, dive bomb) let your mouse take over at once and
+  resume 150 ms after it is still (`lastMouseNanos`; the 2026-11-03 "easy to pull away" rule).
+
+## Dive bomb (XCOW 4:52-5:13, user 2026-11-11, checkbox off by default)
+
+- **The flight:** while gliding with a target below, `computeDiveRotation` cruises level (pitch 0;
+  25° down while slower than 0.8 b/t) toward it. Once the target is at least "Dive bomb angle"
+  (default 70°) below, it dives straight at the target's upper body (0.65 of its height; the top
+  edge let the ray skim over), leading the target's movement.
+- **Why steep:** the elytra caps fallDistance at 1 every tick it's slower than 0.5 b/t downward
+  (`checkFallDistanceAccumulation`). At 55° the free fall after the chestplate dropped short of
+  the target, which is why the default is 70°.
+- **Chestplate:** it goes on at reach + 3 × speed (about 3 ticks out), even with Auto chestplate
+  off, because there's no smash while gliding.
+- **Camera and targets:** the camera turns via `CameraAim.turnCamera` at ≥ 240°/s, with your
+  mouse taking over. Targets are picked up to "Dive bomb range" (64) while gliding.
+- **Elytra physics (bytecode, `LivingEntity.updateFallFlyingMovement`):**
+  1. m.y += g(-1 + 0.75 cos²p).
+  2. If falling: l = m.y × -0.1 × cos²p, added along the look and down.
+  3. If looking up: c = |m.xz| × -sin p × 0.04, taken from the horizontal and added × 3.2 upward.
+  4. The horizontal turns 10% toward the look.
+  5. × (0.99, 0.98, 0.99).
+- **Gametest `-parts dive`:** a glide starting 30 blocks out and 40 up. It passed 2026-11-11 with
+  28.5 blocks of fall kept and 41 damage, after two failures that the flight log (per-tick
+  distance, height, gliding, fall, vy) explained.
+
+## Angle pearl catch (Corzen #12 9:34, user 2026-11-11)
+
+**Why the solver never shot.** The solver's flat catches (30° and 10° up) never fired in game: 0
+wind charges used, and the pearl landed 70-90 blocks away. A trace of `tickCatch` showed its best
+plan rated 3-9%, never locked, so it never fired.
+- `hitRate` counts each spread sample with the server a tick early, on time and late. A flat
+  meeting is a crossing (the pearl comes down onto the wind charge's line), so a tick off misses.
+- `PearlCatchSolverTest.flatThrowsCatchMostly` ("~95%") used the 5-argument `solve` (no camera
+  turn limit) and fired at the exact tick.
+
+**Corzen's way, measured by hand in game** (`gametest mace -parts anglemeasure`, MaceAssist off):
+pearl at θ up, the next tick the wind charge d° lower, 3 tries per cell.
+
+| Throw | Best d | Catch height (blocks up) |
+|---|---|---|
+| 15° | 13-15° (3/3) | 3 |
+| 20° | 13° (3/3) | 5 |
+| 25° | 11° (3/3) | 7 |
+| 30° | 11° (3/3) | 9 |
+| 35° | 9-11° (3/3) | 10 |
+| 40° | 9° (3/3) | 12 |
+| 45° | 7° (3/3) | 12 |
+| 55° | 7° (2/3) | 14 |
+
+At 10° nothing caught (21 tries, d = 0-14°).
+
+**MaceAssist's angle catch** (`isAngleCatchThrow`, `tickAngleCatch`):
+- Throws 42-50° up go out as they are: no jump or sprint-jump prep.
+- Why 42: automated runs gave 50° 5/5, 45° 5/5 in four runs, 40° 3/5, 35° 2/5, 30° 4/5, 3/5,
+  then 0/5 with the same code, 25° 2/5 and 20° 1/5, then 0/5.
+- Shallow meetings are crossings, so a tick's difference in when the server handles the wind
+  charge (that shifts between sessions) decides them. By hand in one session they looked fine
+  (3/3), but that doesn't hold across sessions.
+- Under 42° the pearl flies as before: the solver rates those shots too unsure to fire.
+- In the pearl's tick, after its use goes out, the wind charge goes in hand. `onPearlThrown` runs
+  inside the RightClickEvent, before vanilla's own use, so a slot change there would have thrown
+  the wind charge instead.
+- The next tick: a flick down by `ANGLE_CATCH_DROPS` (interpolated) and the wind charge's use.
+  Then back to the pearl's or the return slot.
+- Steeper throws keep the exact-trajectory solver (70°+ caught 3-5/5).
+- Gametest `-parts catch` now also asserts 50° and 45° ≥ 3/5 and logs 40°. A catch is a teleport
+  more than 2 blocks up; the pearl landing teleports you along the ground.
+- "Launch first" (1/5 in each of these runs, 0-4/5 before) is logged but no longer fails the run.
+
+## Grappling (Corzen #13 10:05, user 2026-11-11, checkbox off by default)
+
+Throw an ender pearl with a target within 12° of the crosshair and up to 24 blocks away
+(`startGrapple` cancels vanilla's throw; `tickGrapple` makes the throws):
+1. **WIND:** if the target stands on something, a wind charge goes at its feet.
+   `standsOnSomething` checks for a block under it; a still entity's `onGround` flag never reaches
+   the client.
+2. **WAIT:** until it's in the air going up, or the wind charge's flight time + 8 ticks.
+3. **PEARL:** the pearl is thrown where it will meet the target (`grappleAim`).
+   - The target's middle is stepped forward tick by tick: ballistic in the air (0.91/0.98 drag,
+     -0.08 gravity), sliding to a stop on the ground (×0.546).
+   - The pearl after t ticks has gone v0·A - 0.03·B up, with A = d(1-d^t)/(1-d) and
+     B = d/(1-d)·(t-A), d = 0.99.
+   - It bisects for the first, fractional t where the throw's speed (your movement taken out) is
+     the pearl's 1.5.
+   - The first try stepped whole ticks with a 0.1 tolerance. The needed speed jumps past 1.5
+     between two ticks, so it found nothing.
+- **Gametest `-parts grapple`:** a husk 8 blocks away with zero walking speed but physics (a NoAI
+  husk is frozen, so no launch) on a floor (the test world has none there). It passed 2026-11-11:
+  1 wind charge and 1 pearl, the husk launched 8.8 up, and you got within 0.5 of it at 8.9 up.
+
 **Not automated (and why).**
 - #9 d-tap (spear jab pops the totem, mace finishes it, 7:05): not this round. It needs the spear's
   held charge, then a release (RELEASE_USE_ITEM, so the mace swap waits a tick), then the mace.
   There's no test target that carries a totem yet.
 - #16 wind-charge reset: it slows your fall, the opposite of a smash. It's for repositioning.
-- #13 grappling (pearl at the target's future feet): it would need its own solver.
 - #3/#17 spear dash and dash chain: already covered by Lunge swapping and SpearAssist. Lunge
   (`lunge.json`) pushes 0.458 × level along your look. Corzen (2:42, 7:05): the more level you look,
   the farther the dash. How pitch scales it wasn't checked in the bytecode.

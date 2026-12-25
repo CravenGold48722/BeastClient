@@ -74,6 +74,12 @@ public final class StunSlamPlan
 		returned = false;
 	}
 	
+	/** Ticks since the axe hit (1 = the very next tick). */
+	public int ticksSinceAxe()
+	{
+		return ticksSinceAxe;
+	}
+	
 	/** The mace's slot, or -1 for a shield break alone. */
 	public int maceSlot()
 	{

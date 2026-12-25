@@ -71,6 +71,8 @@ import net.wurstclient.util.HitCheck;
 import net.wurstclient.util.HumanAim;
 import net.wurstclient.util.InteractionSimulator;
 import net.wurstclient.util.PacketOrder;
+import net.wurstclient.util.ChatUtils;
+import net.wurstclient.util.GameClock;
 import net.wurstclient.util.Rotation;
 import net.wurstclient.util.RotationUtils;
 import net.wurstclient.events.PacketOutputListener;
@@ -140,6 +142,33 @@ public final class MaceAssistHack extends Hack
 			+ " empty hand - and puts that item straight back in your hand"
 			+ " afterwards, as long as §lSwap scope§r is set to §lAll§r.",
 		true);
+	
+	private final CheckboxSetting slamPreClick = new CheckboxSetting(
+		"Stun slam pre-click",
+		"Corzen01's trick 4: click a little before you reach the target. A"
+			+ " click that hits nothing while you're dropping onto a raised"
+			+ " shield is held (up to " + PRE_CLICK_TICKS + " ticks, ~250 ms"
+			+ " of reaction time) and goes out as the stun slam's axe hit the"
+			+ " first tick the hit can land.",
+		true);
+	
+	private final CheckboxSetting slamFeedback = new CheckboxSetting(
+		"Stun slam feedback",
+		"XCOW's practice tip, as a chat line after every stun slam: how many"
+			+ " ticks the mace came after the axe (1 is perfect), or why it"
+			+ " didn't come (landed, out of reach, target gone).",
+		false);
+	
+	private final CheckboxSetting slamPlacement =
+		new CheckboxSetting("Slam crosshair placement",
+			"XCOW's last element (5:07): even perfect timing fails without time"
+				+ " to hit. While you drop onto a raised shield, the aim also"
+				+ " turns your pitch to where the crosshair stays on the target"
+				+ " for the most ticks of the fall (straight above: almost"
+				+ " straight down; coming from the side: further out).\n\n"
+				+ "Off by default - the mace aim otherwise never touches your"
+				+ " pitch.",
+			false);
 	
 	private final CheckboxSetting spearReachSwap = new CheckboxSetting(
 		"Spear reach swap",
@@ -426,6 +455,56 @@ public final class MaceAssistHack extends Hack
 	 */
 	private static final double BACKSTAB_MARGIN = 20;
 	
+	/** How long a pre-click is held: ~250 ms, Corzen01's reaction time. */
+	private static final int PRE_CLICK_TICKS = 5;
+	/** How far away a raised shield below you can be for a pre-click. */
+	private static final double PRE_CLICK_RANGE = 8;
+	private Entity preClickTarget;
+	private int preClickTicks;
+	/** The pitch that keeps the crosshair on the target longest, or NaN. */
+	private float slamPitch = Float.NaN;
+	
+	/** When your mouse last moved (GameClock nanos). */
+	private long lastMouseNanos;
+	/**
+	 * How long the mouse has to be still before the dive bomb or crosshair
+	 * placement steers again - AimYield's 150 ms.
+	 */
+	private static final long MOUSE_STILL_NANOS = 150_000_000L;
+	
+	/** The dive bomb's rotation for this tick, or null. */
+	private Rotation diveRotation;
+	/** A dive bomb flew this fall: aim and target stay on until landing. */
+	private boolean diveFinishing;
+	/** Pitch while flying toward the target before the dive, degrees. */
+	private static final float CRUISE_PITCH = 0;
+	/** Below this speed (blocks/tick) the cruise dips to pick speed up. */
+	private static final double CRUISE_MIN_SPEED = 0.8;
+	/** How fast the dive bomb turns the camera, degrees per second. */
+	private static final double DIVE_TURN_SPEED = 240;
+	
+	private final CheckboxSetting diveBomb = new CheckboxSetting("Dive bomb",
+		"XCOW's elytra dive bomb, flown for you. While you glide and a target"
+			+ " is below you, the aim flies you toward it nearly level, then"
+			+ " dives straight at it once it's at least §lDive bomb angle§r"
+			+ " below you - steep, because vanilla caps your fall distance at"
+			+ " 1 every tick you glide slower than 0.5 blocks/tick downward"
+			+ " (XCOW: aim too high and your damage resets). A chestplate goes"
+			+ " on just before impact (even with Auto chestplate off) - you"
+			+ " can't smash while gliding - and the trigger bot hits.\n\n"
+			+ "Turns your pitch as well as your yaw while it flies.",
+		false);
+	
+	private final SliderSetting diveRange = new SliderSetting("Dive bomb range",
+		"How far away a target can be picked while you"
+			+ " glide (Aim range otherwise).",
+		64, 16, 128, 4, ValueDisplay.DECIMAL.withSuffix(" blocks"));
+	
+	private final SliderSetting diveAngle = new SliderSetting("Dive bomb angle",
+		"How far below you the target has to be before the"
+			+ " dive starts. Steeper keeps more height for the smash.",
+		70, 30, 85, 5, ValueDisplay.DEGREES);
+	
 	/** The mace half of a stun slam, from the tick after the axe hit. */
 	private final StunSlamPlan slamPlan = new StunSlamPlan();
 	private Entity slamTarget;
@@ -436,6 +515,56 @@ public final class MaceAssistHack extends Hack
 	
 	/** A catch under way (see tickCatch); null = none. */
 	private PearlCatch pearlCatch;
+	
+	/**
+	 * Corzen01's angle pearl catch under way: the wind charge goes out the
+	 * tick after the pearl, at this rotation.
+	 */
+	private record AngleCatch(int throwTick, float yaw, float windPitch)
+	{}
+	
+	private AngleCatch angleCatch;
+	/** The slot the angle catch switched away from, or -1. */
+	private int angleSlotBack = -1;
+	
+	private final CheckboxSetting grappling = new CheckboxSetting("Grappling",
+		"Corzen01's grappling (#13): throw an ender pearl at a target (your"
+			+ " crosshair within 12° of it, up to 24 blocks away) and it"
+			+ " becomes a grapple. If the target is on the ground, a wind"
+			+ " charge goes at its feet first to launch it; then the pearl is"
+			+ " thrown to meet it where it will be (its path and the pearl's"
+			+ " worked out with vanilla's physics). The pearl hits it and you"
+			+ " land right next to it in the air - mace time.\n\n"
+			+ "Off by default: it flicks your camera for both throws.",
+		false);
+	
+	private enum GrappleStep
+	{
+		WIND,
+		WAIT,
+		PEARL;
+	}
+	
+	private GrappleStep grappleStep;
+	private Entity grappleTarget;
+	private int grappleTicks;
+	private int grapplePearlSlot = -1;
+	private static final double GRAPPLE_RANGE = 24;
+	private static final double GRAPPLE_CONE = 12;
+	/** A wind charge's speed, blocks per tick (WindChargeItem: 1.5). */
+	private static final double WIND_SPEED = 1.5;
+	
+	/** Throws this many degrees up and more get the angle catch. */
+	private static final float ANGLE_CATCH_MIN = 42;
+	/** Steeper throws get the solver's catch (55 up caught 2 of 3). */
+	private static final float ANGLE_CATCH_MAX = 50;
+	/**
+	 * {throw degrees up, wind charge degrees lower}: the middle of what caught
+	 * 3 of 3 by hand (gametest -parts anglemeasure, 2026-11-11; catches 3, 5,
+	 * 7, 9, 10, 12, 12 blocks up from 15 to 45 degrees).
+	 */
+	private static final float[][] ANGLE_CATCH_DROPS = {{15, 14}, {20, 13},
+		{25, 11.5F}, {30, 10.5F}, {35, 10}, {40, 8.5F}, {45, 7}, {55, 6}};
 	/** Ticks counted in onUpdate - the clock catches are timed on. */
 	private int clock;
 	/** Our position at the start of the last tick (see knownMovement). */
@@ -640,6 +769,9 @@ public final class MaceAssistHack extends Hack
 		addSetting(swapBackDelay);
 		addSetting(swapScope);
 		addSetting(stunSlam);
+		addSetting(slamPreClick);
+		addSetting(slamFeedback);
+		addSetting(slamPlacement);
 		addSetting(spearReachSwap);
 		addSetting(triggerSpearReach);
 		addSetting(swapOnPlayers);
@@ -649,6 +781,7 @@ public final class MaceAssistHack extends Hack
 		addSetting(pearlCatchAngle);
 		addSetting(pearlLaunchFirst);
 		addSetting(pearlChaining);
+		addSetting(grappling);
 		addSetting(pearlReturnMode);
 		
 		addSetting(windOnRightClick);
@@ -686,6 +819,9 @@ public final class MaceAssistHack extends Hack
 		addSetting(autoChestplate);
 		addSetting(chestplateDistance);
 		addSetting(chestplateFallSpeed);
+		addSetting(diveBomb);
+		addSetting(diveRange);
+		addSetting(diveAngle);
 	}
 	
 	@Override
@@ -761,6 +897,7 @@ public final class MaceAssistHack extends Hack
 		{
 			triggerHitsThisFall = 0;
 			chestplateEquipped = false;
+			diveFinishing = false;
 		}
 		wasInAir = inAir;
 		
@@ -783,6 +920,7 @@ public final class MaceAssistHack extends Hack
 		
 		// first: the stun slam's mace hit is due the tick after the axe
 		tickStunSlam();
+		tickPreClick();
 		
 		tickLungeSwap();
 		spear.onUpdate();
@@ -813,6 +951,8 @@ public final class MaceAssistHack extends Hack
 		tickLaunch();
 		tickChain();
 		tickCatch();
+		tickAngleCatch();
+		tickGrapple();
 		
 		if(windFireDelay > 0 && --windFireDelay == 0)
 			fireWindCharge();
@@ -833,8 +973,14 @@ public final class MaceAssistHack extends Hack
 	 */
 	private void tickTargeting()
 	{
-		boolean aimActive = isAimActive();
+		// the dive bomb flies the aim while you glide
+		boolean gliding = diveBomb.isChecked() && MC.player.isFallFlying();
+		// (and after the chestplate ended the glide, until you land - the
+		// last ticks before the hit still need the aim and the target)
+		boolean aimActive = isAimActive() || gliding || diveFinishing;
 		boolean triggerActive = isTriggerActive();
+		diveRotation = null;
+		slamPitch = Float.NaN;
 		
 		if(!aimActive && !triggerActive)
 		{
@@ -851,10 +997,19 @@ public final class MaceAssistHack extends Hack
 			aimOffset = null;
 		}
 		
-		updateApproach(aimActive);
+		updateApproach(aimActive && !gliding);
 		
 		if(lockedTarget == null)
 			return;
+		
+		// (no chestplate, no smash: then it's no dive bomb either)
+		if(gliding && lockedTarget.getY() < MC.player.getY() - 1
+			&& findItem(ItemTags.CHEST_ARMOR) != -1)
+		{
+			diveRotation = computeDiveRotation();
+			diveFinishing = true;
+		}else if(slamPlacement.isChecked())
+			slamPitch = computeSlamPitch();
 		
 		tickAutoChestplate();
 		
@@ -922,12 +1077,50 @@ public final class MaceAssistHack extends Hack
 			return;
 		}
 		
+		// Your mouse moving takes over the dive bomb and the crosshair
+		// placement straight away; they carry on once it's still for a moment
+		// (user, 2026-11-03: "easy to pull away from")
+		boolean mouseFree =
+			GameClock.nanoTime() - lastMouseNanos > MOUSE_STILL_NANOS;
+		if(!mouseFree && (diveRotation != null || !Float.isNaN(slamPitch)))
+		{
+			cameraAim.hold(lockedTarget);
+			aimEngaged = false;
+			return;
+		}
+		
+		// The dive bomb flies you: yaw and pitch, fast enough to steer a glide
+		if(diveRotation != null)
+		{
+			cameraAim.turnCamera(lockedTarget, diveRotation, new double[2],
+				humanizeAim.isChecked(),
+				Math.max(aimSpeed.getValue(), DIVE_TURN_SPEED));
+			aimEngaged = true;
+			return;
+		}
+		
 		// Turned every frame, like a mouse - sideways only: the pitch is all
-		// yours.
-		if(!isAimActive())
+		// yours. (Also for the end of a dive bomb, with the pitch it left.)
+		if(!isAimActive() && !diveFinishing)
 			return;
 		
 		Vec3 eyes = CameraAim.getFrameEyes(partialTicks);
+		
+		// XCOW's crosshair placement (opt-in): the yaw at the target and the
+		// pitch where the crosshair stays on it for the most ticks
+		if(!Float.isNaN(slamPitch))
+		{
+			Vec3 middle = EntityUtils.getLerpedPos(lockedTarget, partialTicks)
+				.add(0, lockedTarget.getBbHeight() / 2, 0);
+			float yaw = RotationUtils.getNeededRotations(eyes, middle).yaw();
+			cameraAim.turnCamera(lockedTarget, new Rotation(yaw, slamPitch),
+				HumanAim.trackingRate(eyes, middle,
+					HumanAim.relativeVelocity(lockedTarget, MC.player)),
+				humanizeAim.isChecked(), aimSpeed.getValue());
+			aimEngaged = true;
+			return;
+		}
+		
 		Vec3 drawnOffset = EntityUtils.getLerpedPos(lockedTarget, partialTicks)
 			.subtract(lockedTarget.position());
 		AABB footprint = footprint(lockedTarget.getBoundingBox()
@@ -1004,6 +1197,10 @@ public final class MaceAssistHack extends Hack
 	@Override
 	public void onMouseUpdate(MouseUpdateEvent event)
 	{
+		// your mouse takes over the dive bomb / crosshair placement at once
+		if(event.getDefaultDeltaX() != 0 || event.getDefaultDeltaY() != 0)
+			lastMouseNanos = GameClock.nanoTime();
+		
 		LocalPlayer player = MC.player;
 		Entity target = lockedTarget;
 		if(player == null || target == null || !aimEngaged
@@ -1116,7 +1313,11 @@ public final class MaceAssistHack extends Hack
 	
 	private void updateTarget()
 	{
-		double maxDistSq = aimRange.getValue() * aimRange.getValue();
+		double range =
+			diveBomb.isChecked() && (MC.player.isFallFlying() || diveFinishing)
+				? Math.max(aimRange.getValue(), diveRange.getValue())
+				: aimRange.getValue();
+		double maxDistSq = range * range;
 		
 		if(lockedTarget != null)
 		{
@@ -1375,6 +1576,12 @@ public final class MaceAssistHack extends Hack
 		// a stun slam is under way: its mace hit is the next attack
 		if(slamPlan.isActive())
 			return false;
+			
+		// no smash while gliding (MaceItem.canSmashAttack) - unless the
+		// chestplate just went on and the server has already ended the glide
+		// (your client hears it a ping later)
+		if(MC.player.isFallFlying() && !chestplateEquipped)
+			return false;
 		
 		if(triggerHitsThisFall >= triggerHitsPerFall.getValueI())
 			return false;
@@ -1542,14 +1749,22 @@ public final class MaceAssistHack extends Hack
 	
 	private void tickAutoChestplate()
 	{
-		if(!autoChestplate.isChecked() || chestplateEquipped)
+		if(!autoChestplate.isChecked() && diveRotation == null
+			|| chestplateEquipped)
 			return;
 		
 		// the chestplate has to be in hand on the server before the use
 		if(!PacketOrder.canChangeSlotNow())
 			return;
-		
-		if(MC.player.distanceTo(lockedTarget) > chestplateDistance.getValue())
+			
+		// diving on an elytra: ~3 ticks before you're in reach, so the glide
+		// has ended (server-side, the tick of the use) before the hit - at a
+		// fixed 5.5 blocks a fast dive was already past the target
+		double swapAt = diveRotation != null
+			? MC.player.entityInteractionRange()
+				+ 3 * MC.player.getDeltaMovement().length()
+			: chestplateDistance.getValue();
+		if(MC.player.distanceTo(lockedTarget) > swapAt)
 			return;
 		
 		if(-MC.player.getDeltaMovement().y <= chestplateFallSpeed.getValue())
@@ -1735,7 +1950,126 @@ public final class MaceAssistHack extends Hack
 		}
 		
 		if(!slamPlan.isActive())
+		{
+			if(slamFeedback.isChecked())
+				reportSlam(action, targetValid, maceInSlot);
 			slamTarget = null;
+		}
+	}
+	
+	/**
+	 * XCOW's crosshair placement (5:07): the pitch at which the crosshair
+	 * stays on the target for the most ticks of the fall from here - your
+	 * fall worked out with vanilla's air movement, the yaw turned at the
+	 * target each tick - or NaN when there's no raised shield to drop onto.
+	 */
+	private float computeSlamPitch()
+	{
+		if(!(lockedTarget instanceof LivingEntity target) || !isAimActive()
+			|| MC.player.onGround() || !target.isBlocking()
+			|| !canShieldBlockYou(target))
+			return Float.NaN;
+		
+		AABB box = target.getBoundingBox().inflate(target.getPickRadius());
+		double reach = MC.player.entityInteractionRange();
+		float bestPitch = Float.NaN;
+		int bestCount = 0;
+		double bestDiff = 0;
+		for(int pitch = -10; pitch <= 90; pitch += 2)
+		{
+			int count = ticksOnTarget(pitch, box, reach);
+			double diff = Math.abs(pitch - MC.player.getXRot());
+			if(count > bestCount
+				|| count == bestCount && count > 0 && diff < bestDiff)
+			{
+				bestCount = count;
+				bestPitch = pitch;
+				bestDiff = diff;
+			}
+		}
+		return bestPitch;
+	}
+	
+	private int ticksOnTarget(float pitch, AABB box, double reach)
+	{
+		Vec3 pos = MC.player.position();
+		Vec3 v = MC.player.getDeltaMovement();
+		double eyeHeight = MC.player.getEyeHeight();
+		double gravity = MC.player.getGravity();
+		Vec3 middle = box.getCenter();
+		int count = 0;
+		for(int tick = 0; tick < 20; tick++)
+		{
+			Vec3 eyes = pos.add(0, eyeHeight, 0);
+			if(eyes.y < box.minY)
+				break;
+			
+			float yaw = (float)Math
+				.toDegrees(Math.atan2(middle.z - eyes.z, middle.x - eyes.x))
+				- 90;
+			Vec3 look = Vec3.directionFromRotation(pitch, yaw);
+			if(box.contains(eyes)
+				|| box.clip(eyes, eyes.add(look.scale(reach))).isPresent())
+				count++;
+			
+			// LivingEntity.travelInAir: move, then gravity and drag
+			pos = pos.add(v);
+			v = new Vec3(v.x * 0.91, (v.y - gravity) * 0.98, v.z * 0.91);
+		}
+		return count;
+	}
+	
+	/**
+	 * The dive bomb's look for this tick. Nearly level toward the target
+	 * until it's {@link #diveAngle} below you, then straight at its head -
+	 * with its movement led by the time to get there. A steep dive also keeps
+	 * your fall distance: while gliding, any tick slower than 0.5 blocks/tick
+	 * downward caps it at 1 (Entity.checkFallDistanceAccumulation).
+	 */
+	private Rotation computeDiveRotation()
+	{
+		LocalPlayer player = MC.player;
+		Vec3 eyes = player.getEyePosition();
+		// the upper body: the very top edge of the hitbox let the look ray
+		// skim over it (gametest: no hit after a perfect dive)
+		Vec3 head = lockedTarget.position().add(0,
+			lockedTarget.getBbHeight() * 0.65, 0);
+		double speed = Math.max(0.5, player.getDeltaMovement().length());
+		double ticks = Math.min(40, eyes.distanceTo(head) / speed);
+		Vec3 lead = lockedTarget.getDeltaMovement();
+		Vec3 aim = head.add(lead.x * ticks, 0, lead.z * ticks);
+		Rotation toTarget = RotationUtils.getNeededRotations(eyes, aim);
+		
+		if(toTarget.pitch() >= diveAngle.getValue())
+			return toTarget;
+			
+		// cruise: just below level keeps the glide fast without losing much
+		// height; dip harder when it's getting slow
+		float cruise = speed < CRUISE_MIN_SPEED ? 25 : CRUISE_PITCH;
+		return new Rotation(toTarget.yaw(), cruise);
+	}
+	
+	/** XCOW's practice feedback: how the stun slam that just ended went. */
+	private void reportSlam(StunSlamPlan.Action action, boolean targetValid,
+		boolean maceInSlot)
+	{
+		int ticks = slamPlan.ticksSinceAxe();
+		String result;
+		if(action.kind() == StunSlamPlan.Kind.FIRE_MACE)
+			result = "mace " + ticks + (ticks == 1 ? " tick" : " ticks")
+				+ " after the axe" + (ticks == 1 ? " - perfect" : "");
+		else if(!targetValid)
+			result = "no mace: target gone";
+		else if(!isSmashPossible())
+			result = "no mace: landed or not falling far enough to smash";
+		else if(!maceInSlot)
+			result = slamPlan.maceSlot() < 0
+				? "shield break only (no smash, or you maced yourself)"
+				: "no mace: it was moved out of its slot";
+		else
+			result = "no mace: never in reach within "
+				+ StunSlamPlan.GIVE_UP_TICKS + " ticks";
+		ChatUtils.message("Stun slam: " + result);
 	}
 	
 	/**
@@ -1816,8 +2150,97 @@ public final class MaceAssistHack extends Hack
 	@Override
 	public void onLeftClick(LeftClickEvent event)
 	{
-		if(!trySpearReachSwap())
-			tryLungeSwap();
+		if(trySpearReachSwap())
+			return;
+		
+		// held for the first tick the hit can land - no miss swing now
+		if(tryPreClick())
+		{
+			event.cancel();
+			return;
+		}
+		
+		tryLungeSwap();
+	}
+	
+	/**
+	 * Corzen01's pre-click (trick 4): a click that hits nothing while you're
+	 * falling onto a raised shield is held for {@link #PRE_CLICK_TICKS} ticks
+	 * (tickPreClick sends it).
+	 */
+	private boolean tryPreClick()
+	{
+		if(MC.player == null || MC.level == null || !stunSlam.isChecked()
+			|| !slamPreClick.isChecked() || slamPlan.isActive())
+			return false;
+			
+		// only a click that hits nothing at all (one on an entity or a block
+		// goes out as it is), falling, with an axe for the stun slam
+		if(MC.hitResult != null && MC.hitResult.getType() != HitResult.Type.MISS
+			|| MC.player.onGround() || MC.player.getDeltaMovement().y >= 0
+			|| findItem(ItemTags.AXES) == -1)
+			return false;
+		
+		// the swaps the attack event would make have to be allowed
+		ItemStack held = MC.player.getMainHandItem();
+		if(swapScope.getSelected() != SwapScope.ALL && !isSword(held)
+			&& !isAxe(held) && !isSpear(held) && !held.is(Items.MACE))
+			return false;
+		
+		LivingEntity best = null;
+		double bestSq = PRE_CLICK_RANGE * PRE_CLICK_RANGE;
+		for(Entity e : MC.level.entitiesForRendering())
+		{
+			if(!(e instanceof LivingEntity living) || !isValidTarget(e)
+				|| !living.isBlocking() || !canShieldBlockYou(living)
+				|| e.getY() > MC.player.getY()
+				|| e instanceof Player && !swapOnPlayers.isChecked()
+				|| e instanceof Mob && !swapOnMobs.isChecked())
+				continue;
+			
+			double distSq = e.distanceToSqr(MC.player);
+			if(distSq < bestSq)
+			{
+				best = living;
+				bestSq = distSq;
+			}
+		}
+		if(best == null)
+			return false;
+		
+		preClickTarget = best;
+		preClickTicks = PRE_CLICK_TICKS;
+		return true;
+	}
+	
+	/**
+	 * Sends a held pre-click at the first tick a hit on its target can be
+	 * verified - through the attack event, so it becomes the stun slam.
+	 */
+	private void tickPreClick()
+	{
+		if(preClickTicks <= 0)
+			return;
+		
+		preClickTicks--;
+		Entity target = preClickTarget;
+		if(target == null || !isStillAttackable(target) || slamPlan.isActive()
+			|| MC.player.onGround() || MC.screen != null)
+		{
+			preClickTicks = 0;
+			preClickTarget = null;
+			return;
+		}
+		
+		if(!PacketOrder.canChangeSlotNow()
+			|| !isCrosshairOnTarget(target, MC.player.entityInteractionRange())
+			|| !HitCheck.isVerifiable(target))
+			return;
+		
+		preClickTicks = 0;
+		preClickTarget = null;
+		MC.gameMode.attack(MC.player, target);
+		MC.player.swing(InteractionHand.MAIN_HAND);
 	}
 	
 	/**
@@ -1908,6 +2331,25 @@ public final class MaceAssistHack extends Hack
 			
 			if(stack.is(Items.ENDER_PEARL))
 			{
+				// a grapple under way throws its own pearl
+				if(grappleStep != null)
+				{
+					event.cancel();
+					return;
+				}
+				// Corzen01's grappling: a pearl thrown at a target
+				if(startGrapple(hand))
+				{
+					event.cancel();
+					return;
+				}
+				// Corzen01's angle pearl catch: thrown as it is, the wind
+				// charge the next tick (onPearlThrown -> tickAngleCatch)
+				if(isAngleCatchThrow())
+				{
+					onPearlThrown(clock + 1);
+					return;
+				}
 				// Launch first: this pearl goes up from the top of a jump
 				if(startLaunch())
 				{
@@ -1951,12 +2393,322 @@ public final class MaceAssistHack extends Hack
 		if(pearlReturnSlot == -1)
 			pearlReturnSlot = previousSlot();
 		
+		if(isAngleCatchThrow())
+		{
+			// (no slot change here - this runs before vanilla's own use of
+			// the pearl; tickAngleCatch switches once it's out)
+			float up = -MC.player.getXRot();
+			angleCatch = new AngleCatch(throwTick, MC.player.getYRot(),
+				-(up - angleCatchDrop(up)));
+			return;
+		}
+		
 		if(isCatchThrow())
 		{
 			startCatch(throwTick);
 			if(pearlChaining.isChecked())
 				startChain();
 		}
+	}
+	
+	/**
+	 * A throw from here gets Corzen01's angle catch (#12): between
+	 * {@link #ANGLE_CATCH_MIN} and {@link #ANGLE_CATCH_MAX} degrees up. Steeper
+	 * ones get the solver's catch; flatter ones can't be caught (none of 21
+	 * tries by hand at 10 degrees up was).
+	 */
+	private boolean isAngleCatchThrow()
+	{
+		if(!pearlCatching.isChecked() || !hasWindCharge())
+			return false;
+		float up = -MC.player.getXRot();
+		return up >= ANGLE_CATCH_MIN && up <= ANGLE_CATCH_MAX
+			&& up >= pearlCatchAngle.getValue();
+	}
+	
+	/**
+	 * How far below the pearl the wind charge goes for a throw this many
+	 * degrees up - measured in game, by hand (gametest -parts anglemeasure,
+	 * 2026-11-11).
+	 */
+	private static float angleCatchDrop(float up)
+	{
+		float[][] table = ANGLE_CATCH_DROPS;
+		if(up <= table[0][0])
+			return table[0][1];
+		for(int i = 1; i < table.length; i++)
+			if(up <= table[i][0])
+			{
+				float t =
+					(up - table[i - 1][0]) / (table[i][0] - table[i - 1][0]);
+				return table[i - 1][1] + t * (table[i][1] - table[i - 1][1]);
+			}
+		return table[table.length - 1][1];
+	}
+	
+	/**
+	 * Corzen01's angle pearl catch (#12): the tick after the pearl, the
+	 * camera flicks a little down - "drag your aim slightly down" - and the
+	 * wind charge goes out where the pearl will come down onto it.
+	 */
+	private void tickAngleCatch()
+	{
+		AngleCatch a = angleCatch;
+		if(a == null || clock < a.throwTick())
+			return;
+			
+		// the pearl's tick, after its use went out: the wind charge in hand
+		// (that slot change waits for the start of next tick - PacketOrder)
+		if(clock == a.throwTick())
+		{
+			// no pearl cooldown: no pearl went out (a cooldown, a block that
+			// took the click) - nothing to catch
+			if(!isOnCooldown(Items.ENDER_PEARL))
+			{
+				angleCatch = null;
+				return;
+			}
+			if(!MC.player.getOffhandItem().is(Items.WIND_CHARGE)
+				&& !MC.player.getMainHandItem().is(Items.WIND_CHARGE))
+			{
+				int wind = findItem(Items.WIND_CHARGE);
+				if(wind != -1)
+				{
+					angleSlotBack = MC.player.getInventory().getSelectedSlot();
+					selectSlot(wind);
+				}
+			}
+			return;
+		}
+		
+		angleCatch = null;
+		InteractionHand hand = null;
+		if(clock == a.throwTick() + 1 && MC.screen == null
+			&& !isOnCooldown(Items.WIND_CHARGE))
+			hand = windHand();
+		if(hand != null)
+		{
+			new Rotation(a.yaw(), a.windPitch()).applyToClientPlayer();
+			useItemAndSwingResult(hand);
+		}
+		
+		// back to the pearl's slot (or the return mode's) whatever happened,
+		// held back to the start of next tick after a use
+		int back = pearlReturnSlot != -1 ? pearlReturnSlot : angleSlotBack;
+		if(angleSlotBack != -1 && back != -1)
+			selectSlot(back);
+		angleSlotBack = -1;
+	}
+	
+	/**
+	 * Corzen01's grappling (#13): a pearl right-click with a target under
+	 * the crosshair (within {@link #GRAPPLE_CONE}) becomes a grapple - the
+	 * throws happen in tickGrapple.
+	 */
+	private boolean startGrapple(InteractionHand hand)
+	{
+		// (a pearl on cooldown would leave only the wind charge's launch)
+		if(!grappling.isChecked() || grappleStep != null
+			|| hand != InteractionHand.MAIN_HAND || MC.level == null
+			|| isOnCooldown(Items.ENDER_PEARL))
+			return false;
+		
+		Vec3 eyes = MC.player.getEyePosition();
+		Vec3 look = MC.player.getLookAngle();
+		Entity best = null;
+		double bestAngle = GRAPPLE_CONE;
+		for(Entity e : MC.level.entitiesForRendering())
+		{
+			if(!(e instanceof LivingEntity) || !isValidTarget(e)
+				|| e.distanceTo(MC.player) > GRAPPLE_RANGE
+				|| !hasLineOfSight(e))
+				continue;
+			
+			Vec3 to = e.getBoundingBox().getCenter().subtract(eyes).normalize();
+			double angle =
+				Math.toDegrees(Math.acos(Mth.clamp(look.dot(to), -1, 1)));
+			if(angle < bestAngle)
+			{
+				best = e;
+				bestAngle = angle;
+			}
+		}
+		if(best == null)
+			return false;
+		
+		grappleTarget = best;
+		grapplePearlSlot = MC.player.getInventory().getSelectedSlot();
+		grappleTicks = 0;
+		// on the ground: launched with a wind charge at its feet first (the
+		// block under it, not onGround - a still entity's flag never comes)
+		boolean wind =
+			standsOnSomething(best) && findItem(Items.WIND_CHARGE) != -1
+				&& !isOnCooldown(Items.WIND_CHARGE);
+		grappleStep = wind ? GrappleStep.WIND : GrappleStep.PEARL;
+		return true;
+	}
+	
+	private void tickGrapple()
+	{
+		if(grappleStep == null)
+			return;
+		
+		Entity target = grappleTarget;
+		if(target == null || !isStillAttackable(target) || ++grappleTicks > 60
+			|| MC.screen != null)
+		{
+			endGrapple();
+			return;
+		}
+		
+		// both throws need their item in hand on the server first
+		if(!PacketOrder.canChangeSlotNow())
+			return;
+		
+		switch(grappleStep)
+		{
+			case WIND ->
+			{
+				int wind = findItem(Items.WIND_CHARGE);
+				if(wind == -1)
+				{
+					grappleStep = GrappleStep.PEARL;
+					return;
+				}
+				selectSlot(wind);
+				// at its feet (a wind charge flies straight, no gravity)
+				Vec3 feet = target.position().add(0, 0.1, 0);
+				RotationUtils
+					.getNeededRotations(MC.player.getEyePosition(), feet)
+					.applyToClientPlayer();
+				useItemAndSwingResult(InteractionHand.MAIN_HAND);
+				grappleStep = GrappleStep.WAIT;
+			}
+			
+			// until it's in the air (or the wind charge has had time to get
+			// there and a bit) - its path is only known once it's launched
+			case WAIT ->
+			{
+				double flight =
+					MC.player.getEyePosition().distanceTo(target.position())
+						/ WIND_SPEED;
+				boolean launched = !standsOnSomething(target)
+					&& target.getDeltaMovement().y > 0.1;
+				if(launched || grappleTicks > flight + 8)
+					grappleStep = GrappleStep.PEARL;
+			}
+			
+			case PEARL ->
+			{
+				grappleStep = null;
+				int pearl = MC.player.getInventory().getItem(grapplePearlSlot)
+					.is(Items.ENDER_PEARL) ? grapplePearlSlot
+						: findItem(Items.ENDER_PEARL);
+				Rotation aim = grappleAim(target);
+				if(pearl == -1 || aim == null
+					|| isOnCooldown(Items.ENDER_PEARL))
+				{
+					// no throw: back to the pearl, not left on the wind charge
+					endGrapple();
+					return;
+				}
+				selectSlot(pearl);
+				aim.applyToClientPlayer();
+				useItemAndSwingResult(InteractionHand.MAIN_HAND);
+				grappleTarget = null;
+			}
+		}
+	}
+	
+	/** Ends a grapple early, back on the slot it started from. */
+	private void endGrapple()
+	{
+		grappleStep = null;
+		grappleTarget = null;
+		int back = grapplePearlSlot;
+		if(back >= 0 && back <= 8
+			&& MC.player.getInventory().getSelectedSlot() != back)
+			selectSlot(back);
+	}
+	
+	/**
+	 * Where to throw a pearl so it meets the target: for each flight time,
+	 * the launch velocity that reaches the target's middle then (the pearl
+	 * moves by (v - 0.03 up) * 0.99 a tick; the target ballistically in the
+	 * air, sliding on the ground), and the one whose speed is the pearl's
+	 * 1.5 after your movement is taken out. Null if none comes close.
+	 */
+	private Rotation grappleAim(Entity target)
+	{
+		LocalPlayer player = MC.player;
+		Vec3 spawn = new Vec3(player.getX(),
+			player.getEyeY() - PearlCatchSolver.PEARL_SPAWN_DROP,
+			player.getZ());
+		Vec3 known = knownMovement();
+		if(player.onGround())
+			known = new Vec3(known.x, 0, known.z);
+			
+		// the target's middle, tick by tick: ballistic in the air, sliding
+		// to a stop on the ground
+		Vec3[] path = new Vec3[61];
+		path[0] = target.position().add(0, target.getBbHeight() / 2, 0);
+		Vec3 vel = target.getDeltaMovement();
+		boolean ground = standsOnSomething(target);
+		for(int t = 1; t < path.length; t++)
+		{
+			path[t] = path[t - 1].add(vel);
+			vel = ground ? new Vec3(vel.x * 0.546, 0, vel.z * 0.546)
+				: new Vec3(vel.x * 0.91, (vel.y - 0.08) * 0.98, vel.z * 0.91);
+		}
+		
+		// The shot's speed falls as the flight gets longer (then rises again
+		// for lobs): the first flight time where it drops to the pearl's
+		// 1.5, found to a fraction of a tick.
+		double speed = PearlCatchSolver.SHOOT_POWER;
+		int t = 1;
+		while(t < 60 && grappleShot(path, spawn, known, t).length() > speed)
+			t++;
+		if(t >= 60 || t == 1)
+			return null;
+		double lo = t - 1, hi = t;
+		for(int i = 0; i < 30; i++)
+		{
+			double mid = (lo + hi) / 2;
+			if(grappleShot(path, spawn, known, mid).length() > speed)
+				lo = mid;
+			else
+				hi = mid;
+		}
+		return PearlCatchSolver
+			.rotationOf(grappleShot(path, spawn, known, hi).normalize());
+	}
+	
+	/**
+	 * The throw (before the pearl's own 1.5 speed) that reaches the target's
+	 * path after {@code t} ticks: the pearl moves by (v - 0.03 up) * 0.99 a
+	 * tick, so after t ticks it has gone v0 * A - 0.03 up * B, with A = d (1 -
+	 * d^t) / (1 - d) and B = d / (1 - d) * (t - A), d = 0.99.
+	 */
+	private static Vec3 grappleShot(Vec3[] path, Vec3 spawn, Vec3 known,
+		double t)
+	{
+		int k = (int)Math.floor(t);
+		double f = t - k;
+		Vec3 at = path[k].lerp(path[Math.min(k + 1, path.length - 1)], f);
+		double d = PearlCatchSolver.PEARL_INERTIA;
+		double a = d * (1 - Math.pow(d, t)) / (1 - d);
+		double b = d / (1 - d) * (t - a);
+		Vec3 delta = at.subtract(spawn);
+		Vec3 v0 = new Vec3(delta.x / a,
+			(delta.y + PearlCatchSolver.PEARL_GRAVITY * b) / a, delta.z / a);
+		return v0.subtract(known);
+	}
+	
+	/** Whether an entity stands on a block (its onGround can be stale). */
+	private boolean standsOnSomething(Entity e)
+	{
+		return e.onGround()
+			|| !MC.level.noCollision(e, e.getBoundingBox().move(0, -0.05, 0));
 	}
 	
 	/** A throw from here would be caught: wind charges, steep enough. */
@@ -2887,6 +3639,16 @@ public final class MaceAssistHack extends Hack
 		maceSwapped = false;
 		
 		slamPlan.reset();
+		preClickTicks = 0;
+		preClickTarget = null;
+		slamPitch = Float.NaN;
+		diveRotation = null;
+		diveFinishing = false;
+		angleCatch = null;
+		angleSlotBack = -1;
+		grappleStep = null;
+		grappleTarget = null;
+		grapplePearlSlot = -1;
 		slamTarget = null;
 		
 		pearlReturnSlot = -1;

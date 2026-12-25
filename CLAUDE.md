@@ -5,7 +5,7 @@ verified against the source in this repo, not recalled from upstream Wurst docs.
 
 ## Effort budget (all agents and subagents)
 
-A high or max effort setting is a **ceiling, not a target**. Spend thinking where it changes the
+A high, xhigh, or max effort setting is a **ceiling, not a target**. Spend thinking where it changes the
 result: being thorough means covering everything the task actually needs, checked properly - not
 using up the budget. Match the depth to what the task has in it:
 
@@ -51,6 +51,47 @@ Don't commit unrelated leftovers you didn't make without asking; never force-pus
 | ClickGUI look/bar/animations | `docs/claude/gui.md` |
 | Porting from CevAPI/Meteor | `docs/claude/ported-features.md` |
 | Test client, gametest rounds, Grim/Intave tests | `docs/claude/tests.md` |
+| Package layout, startup order, events + which mixin fires them, writing a hack, settings types, files in `.minecraft/wurst/`, GUIs, commands, utilities, Beast-only parts, 26.1.2 API notes | `docs/claude/architecture.md` |
+| "Check everything" / audits / finding bugs unprompted | `docs/claude/auditing.md` |
+
+## Token habits (user, 2026-10-30)
+
+Spend tokens on the work, not on bulk output: read files with offset/limit or grep, not whole;
+filter command output (`grep`, `tail -n`, `head`) before it lands in context; long jobs run in
+the background and the turn ends (no polling or sleep loops); videos and YouTube links go
+through the `watch-video` skill (`vw watch` for all of it at 144p in 20k tokens, `--tutorial`
+for PvP tutorials/gameplay; `vw scan` + `vw sheet` crops for a cheaper look - user, 2026-11-10/11);
+reply in short summaries with the numbers that matter. Never at the cost of checking the result.
+
+**Simple tasks stay cheap** (user, 2026-11-01): a status check, a jar move, a one-line fix or a
+short question gets a short think, the fewest tool calls that answer it, and a reply of a few
+lines - even on high/xhigh effort. No subagents for them: a subagent starts cold and re-reads
+what this session already knows, so it costs more. Use one only for a wide search whose raw
+output would otherwise flood this context (it returns just the conclusion).
+
+**Finding files outside the repo: Everything's CLI `es`** (user, 2026-10-30) - it answers from
+Everything's live index in milliseconds, where `find`, `du`, `ls -R` or `Get-ChildItem -Recurse`
+walk the disk for minutes (a 24 h churn scan of the user folder took several). Installed at
+`%LOCALAPPDATA%\Programs\Everything-CLI\es.exe` (on the user PATH; ES 1.1.0.38, signed
+voidtools; needs Everything running). Examples: `es -n 20 -sort size-descending ext:mp4`,
+`es -n 50 -sort dm-descending dm:today path:C:\Users\rbnst`, `es -get-result-count <query>`,
+`es -size -dm <query>` (columns). It finds files by **name/path**; for text **inside** files the
+Grep tool (ripgrep, the fastest there is) stays - tokens come from what a search prints, so use
+`files_with_matches`, `head_limit` and context only when needed. Error 7 "bad IPC reply" was
+Everything **Lite** (no command line; the full 1.4.1.1032 replaced it 2026-10-30); Error 8 "IPC not
+found" = the Everything app (tray) isn't running - start it with `Everything.exe -startup`.
+
+## Editing files (user, 2026-10-30)
+
+**Never edit files with the Bash tool** (no `python`/`sed -i`/heredoc rewrites, no `cat >`).
+Short edits: the **Edit** tool. Long edits or whole new files: the **Write** tool. Bash is for
+running things (builds, tests, git, the trainer), not for changing file contents.
+
+Keeping edits cheap (user, 2026-11-01): Edit needs the file Read first, and that read is the
+real cost (a whole 2,000-line hack is ~30k tokens) - Grep for the spot, then Read only those
+lines with offset/limit. Keep `old_string` to the shortest snippet that is unique (it is
+typed out as output tokens, the expensive kind); use `replace_all` for a repeated change;
+Write only for new files or a rewrite of most of one.
 
 ## What this repo is
 
@@ -104,75 +145,7 @@ Formatting style, for matching the surrounding code: tabs, Allman braces, `if(x)
 before the paren, `}else` on one line, ~80 column wrap, GPL header on every file (Spotless enforces
 the header via `LicenseHeaderStep`).
 
-## Runtime layout
-
-```
-net.wurstclient
-├── WurstInitializer          Fabric "main" entrypoint → WurstClient.INSTANCE.initialize()
-├── WurstClient               enum singleton; owns every subsystem; MC / IMC statics
-├── Feature                   base of Hack, Command, OtherFeature — settings + keybinds
-├── Category                  BLOCKS MOVEMENT COMBAT RENDER CHAT FUN ITEMS OTHER
-├── SearchTags / DontBlock    annotations (search aliases; exempt from TooManyHax)
-├── RotationFaker             server-side (packet) vs client-side aiming
-├── FriendsList, TooManyHaxFile, WurstTranslator, InputFaker
-├── event/      Event, Listener, EventManager, CancellableEvent
-├── events/     32 listener interfaces (the public event API)
-├── hack/       Hack, HackList, EnabledHacksFile, @DontSaveState
-├── hacks/      244 files — 180+ hacks plus 13 sub-packages
-├── command/    Command, CmdList, CmdProcessor, CmdError/CmdSyntaxError
-├── commands/   52 chat commands (.t, .goto, .bind, …)
-├── other_feature/ + other_features/   19 "OtherFeatures" (non-toggleable options)
-├── settings/   58 setting types + SettingsFile + filters/ filterlists/
-├── clickgui/   ClickGui, Window, Component, components/, screens/
-├── hud/        IngameHUD, HackListHUD, TabGui, WurstLogo
-├── navigator/  the old searchable menu + PreferencesFile
-├── keybinds/   Keybind, KeybindList, KeybindProcessor, KeybindsFile, PossibleKeybind
-├── altmanager/ alt list, encryption, login screens
-├── mixin/      72 mixins (+ freecam/, sodium/, xray/ sub-packages)
-├── mixinterface/ IMinecraftClient, ILocalPlayer, IMultiPlayerGameMode, IKeyMapping, ISimpleOption, IChatComponent
-├── ai/         PathFinder, PathProcessor, WalkPathProcessor, FlyPathProcessor, PathQueue
-├── util/       49 helper classes (see below)
-├── analytics/  PlausibleAnalytics (pageview pings)
-├── update/     WurstUpdater, ProblematicResourcePackDetector
-├── serverfinder/, nochatreports/, options/ (Wurst Options + keybind manager screens)
-```
-
-### Startup order (`WurstClient.initialize()`)
-
-1. `MC` / `IMC` statics, create `.minecraft/wurst/` folder.
-2. `PlausibleAnalytics` (`analytics.json`) → pageview `/`.
-3. `EventManager`.
-4. `HackList` (`enabled-hacks.json`) — **reflects over its own `public final …Hack` fields**, keying
-   a `TreeMap` by `hack.getName()`. Adding a hack = adding one field; nothing else registers it.
-5. `CmdList`, `OtfList`.
-6. `SettingsFile` (`settings.json`, profiles in `wurst/settings/`) → `load()`, then TooManyHax's
-   blocked-hacks file.
-7. `KeybindList` (`keybinds.json`), `ClickGui` (`windows.json`), `Navigator` (`preferences.json`),
-   `FriendsList` (`friends.json`).
-8. `WurstTranslator`, `CmdProcessor` (hooked to `ChatOutputListener`), `KeybindProcessor`
-   (`KeyPressListener` + `MouseButtonPressListener`), `IngameHUD` (`GUIRenderListener`),
-   `RotationFaker` (`PreMotionListener` + `PostMotionListener`), `WurstUpdater` (`UpdateListener`),
-   `ProblematicResourcePackDetector`, `AltManager` (`alts.encrypted_json`).
-
-Enabled hacks are restored on the **first `onUpdate()`** (HackList registers itself as an
-UpdateListener, loads the file, then removes itself), not during init.
-
-## Event system
-
-`EventManager` holds `Map<Class<? extends Listener>, ArrayList<Listener>>`. `EventManager.fire(e)`
-is a static that no-ops if the manager is null or `wurst.isEnabled()` is false; it copies the
-listener list, drops nulls (remove() nulls entries first, so concurrent fire/remove is safe), and
-rethrows failures as a `ReportedException` with a crash-report category.
-
-A hack subscribes in `onEnable()` and **must** unsubscribe in `onDisable()`:
-
-```java
-EVENTS.add(UpdateListener.class, this);
-EVENTS.remove(UpdateListener.class, this);
-```
-
-`addPriority(...)` inserts before existing listeners. Events extending `CancellableEvent` stop
-propagating once cancelled.
+## Threads (read before any listener, packet or background-thread code)
 
 **Threads (each of these has caused a real crash or disconnect):**
 - `PacketInputListener` runs on the **netty thread**, and any exception there is rethrown and
@@ -182,180 +155,6 @@ propagating once cancelled.
   background thread: hand it over with `MC.execute(...)` (or `MC.submit(...).join()` if the thread
   needs the result). `ChatUtils.component/sendAsPlayer` already do this themselves.
 - `IdentityHashMap` iterator entries die on `itr.remove()` — read the key first, or iterate a copy.
-
-### Which mixin fires what
-
-| Event | Fired from |
-|---|---|
-| `UpdateEvent`, `PreMotion`, `PostMotion`, `PlayerMove`, `AirStrafingSpeed`, `IsPlayerInWater`, `Knockback` | `LocalPlayerMixin` (`tick`, `sendPosition` HEAD/TAIL, `move`, `aiStep`) |
-| `LeftClickEvent`, `RightClickEvent`, `HandleInputEvent`, `HandleBlockBreakingEvent` | `MinecraftMixin` (`startAttack`, `startUseItem`, `tick`, `continueAttack`) |
-| `PlayerAttacksEntityEvent`, `BlockBreakingProgressEvent`, `StopUsingItemEvent` | `MultiPlayerGameModeMixin` |
-| `RenderEvent` | `LevelRendererMixin` (world render, gives `PoseStack` + `partialTicks`) |
-| `GUIRenderEvent` | `GuiMixin` |
-| `KeyPressEvent` / `KeyEvent` | `KeyboardHandlerMixin` / `KeyMappingMixin` |
-| `MouseButtonPress`, `MouseScroll`, `MouseUpdate` | `MouseHandlerMixin` |
-| `ChatInputEvent` / `ChatOutputEvent` | `ChatComponentMixin` / `ChatScreenMixin` |
-| `PacketInput` / `PacketOutput` / `ConnectionPacketOutput` | `ConnectionMixin`, `ClientCommonPacketListenerImplMixin` |
-| `DeathEvent` | `DeathScreenMixin` |
-| `CameraTransformViewBobbingEvent` | `GameRendererMixin` |
-| `IsNormalCubeEvent`, `CactusCollisionShapeEvent`, `VisGraphEvent`, `VelocityFrom*` | `BlockStateBaseMixin`, `CactusBlockMixin`, `SectionOcclusionGraphMixin`, `EntityMixin` |
-
-`MinecraftMixin` also fakes the session (`getUser`, `getGameProfile`, `getProfileKeyPairManager`)
-for AltManager/NoChatReports and force-disables telemetry.
-
-`mixinterface/` exposes mixin-added methods on vanilla classes:
-`IMinecraftClient.getInteractionManager()/getPlayer()/getWurstSession()`,
-`IMultiPlayerGameMode.windowClick_PICKUP/QUICK_MOVE/THROW/SWAP`, `rightClickItem/Block`,
-`sendPlayerActionC2SPacket`; `IKeyMapping.isActuallyDown()/simulatePress()/setDown()`;
-`ILocalPlayer.isTouchingWaterBypass()`.
-
-`wurst.accesswidener` opens `Minecraft.startUseItem`, `Minecraft.rightClickDelay`,
-`KeyboardHandler.keyPress`, `MouseHandler.onButton`, `GameRenderer.setPostEffect`,
-`AbstractContainerScreen.slotClicked`, `Player.canGlide`, GUI scissor/render-state internals, etc.
-If a vanilla member is private and you need it, add a line here rather than writing a new mixin.
-
-## Anatomy of a hack
-
-```java
-@SearchTags({"alias one", "alias two"})          // optional; ClickGUI/Navigator search
-public final class ExampleHack extends Hack implements UpdateListener
-{
-    private final CheckboxSetting foo = new CheckboxSetting("Foo", "tooltip", true);
-
-    public ExampleHack()
-    {
-        super("Example");                        // name must not contain spaces
-        setCategory(Category.COMBAT);
-        addSetting(foo);                         // order here = order in the ClickGUI
-    }
-
-    @Override protected void onEnable()  { EVENTS.add(UpdateListener.class, this); }
-    @Override protected void onDisable() { EVENTS.remove(UpdateListener.class, this); }
-    @Override public void onUpdate()     { … }
-}
-```
-
-Then add one line to `HackList`, alphabetically:
-`public final ExampleHack exampleHack = new ExampleHack();`
-
-Inherited from `Feature`: `WURST`, `EVENTS`, `MC` (`Minecraft`), `IMC` (`IMinecraftClient`).
-Other hacks are reachable as `WURST.getHax().killauraHack`, settings as `WURST.getHax()`,
-friends as `WURST.getFriends().isFriend(entity)`.
-
-`Hack.setEnabled()` details worth knowing:
-- refuses to enable when `TooManyHax` blocks the hack (`@DontBlock` exempts a hack),
-- announces the toggle **only** when `markUserInitiatedToggle()` was called first (ClickGUI, TabGUI,
-  Navigator, keybinds, commands) — so hacks driving other hacks stay silent,
-- `NavigatorHack` / `ClickGuiHack` are excluded from the HUD hack list,
-- saves state to `enabled-hacks.json` unless the class is annotated `@DontSaveState`.
-
-Descriptions resolve through `WURST.translate("description.wurst.hack." + name.toLowerCase())`
-against `src/main/resources/assets/wurst/translations/*.json`. A missing key falls back to the key
-itself, so fork-added hacks (MaceAssist, MaceDmg, …) simply have no translated description —
-that's fine, not a bug. Setting descriptions can be either a translation key or literal English
-text; both constructors take a `String` and most fork code passes literal text.
-
-## Settings
-
-`Setting` subclasses implement `getComponent()` (ClickGUI widget), `toJson`/`fromJson`
-(persistence), `exportWikiData()`, and `getPossibleKeybinds()`.
-
-Common types: `CheckboxSetting(name, desc, default)`, `SliderSetting(name, desc, value, min, max,
-step, ValueDisplay)`, `EnumSetting<>(name, desc, Values.values(), default)`, `ColorSetting`,
-`TextFieldSetting`, `FileSetting`, `BlockSetting` / `BlockListSetting`, `ItemListSetting`,
-`ChunkAreaSetting`, `EspStyleSetting`, `EspBoxSizeSetting`, `SwingHandSetting`, `AimAtSetting`,
-`FaceTargetSetting`, `AttackSpeedSliderSetting`, `PauseAttackOnContainersSetting`,
-`RoundingPrecisionSetting`, `TakeItemsFromSetting`, `PlantTypeSetting`, `BookOffersSetting`,
-plus `CheckboxLock` / `SliderLock` for settings that force another setting's value.
-
-`ValueDisplay`: `INTEGER`, `DECIMAL`, `PERCENTAGE`, `DEGREES`, `LOGARITHMIC`, `NONE`,
-`ROUNDING_PRECISION`, `AREA_FROM_RADIUS`; chainable `.withSuffix(" blocks")`,
-`.withLabel(0, "instant")`. Read values with `getValue()` (double) / `getValueI()` (int);
-checkboxes with `isChecked()`; enums with `getSelected()`.
-
-Entity targeting uses `EntityFilterList` + the ~24 `settings/filters/Filter*Setting` classes
-(`FilterPlayersSetting.genericCombat(false)`, `FilterInvisibleSetting`, `FilterArmorStandsSetting`,
-`AttackDetectingEntityFilter.Mode.OFF`, …). Killaura/AimAssist/FightBot all build one of these.
-MaceAssist deliberately does **not** — it uses its own plain checkboxes.
-`FilterSpeedSetting` ("Filter speed", blocks/s, default 100 in combat lists + MaceAssist) reads
-`WURST.getEntitySpeedTracker()`, which samples every entity's latest server position each tick
-(interpolation target, keyed by UUID) to skip teleporting anti-cheat bots.
-
-Setting names are keyed lowercase inside a feature; duplicates throw at construction
-(`"Duplicate setting: <hack> <name>"`).
-
-## Files written to `.minecraft/wurst/`
-
-| File | Contents |
-|---|---|
-| `settings.json` (+ `settings/` profiles) | every feature's settings, `{feature: {setting: value}}` |
-| `enabled-hacks.json` (+ `enabled hacks/` profiles) | which hacks are on |
-| `keybinds.json` | key → command string |
-| `windows.json` | ClickGUI window positions / pinned / minimized |
-| `preferences.json` | Navigator usage counts |
-| `important-hacks.json` | hacks marked Important (middle-click in the ClickGUI) |
-| `friends.json`, `alts.encrypted_json`, `analytics.json`, `toomanyhax.json` | as named |
-| `autobuild/*.json`, `music/*.wav` | AutoBuild templates; AimAssist music files |
-
-## GUIs
-
-- **ClickGUI** (`clickgui/`): `ClickGui` owns one `Window` per `Category` plus UI-settings,
-  Important and Radar windows (`windows.json`, layout version 4). Solid red/black theme, a top bar
-  of tabs, no red outlines, `util/Anim` animations, gametest `ClickGuiTest`. Rules that bit:
-  `RenderUtils.fillHorizontalGradient2D` sends corners in vanilla's order (TL, BL, BR, TR - back
-  faces are culled); gametests call `BeastColors.freezeWave()` and `Anim.setInstant(true)`.
-  **Read `docs/claude/gui.md` before touching the ClickGUI's look, bar, tabs or animations.**
-- **Font:** Beast's own UI (ClickGUI, Navigator, TabGUI, HackList, logo text) draws with
-  `util/BeastFont.get()`, never `MC.font`: a second `Font` over vanilla's glyph cache that maps the
-  default font to `wurst:beast` (`assets/wurst/font/beast.json`: ASCII from the BeastFont
-  pack's `ascii.png`, 16 px cells, MIT - `textures/font/beast_ascii_LICENSE.txt`; everything
-  else falls through to vanilla). Chat, signs and vanilla screens keep the normal font. Needs
-  the access-widened `Font.provider`.
-- **TabGui** (`hud/TabGui.java`) and the **HackList HUD** (`hud/HackListHUD.java`) render through
-  `IngameHUD` on `GUIRenderListener`; `WurstLogo` draws `assets/wurst/beast_128.png` and the
-  version with no background, in the opposite **gray** of each pixel behind it
-  (`util/InvertedText`: BeastFont ASCII glyphs through `WurstShaderPipelines.INVERTED_GRAY_TEXT`,
-  whose shader reads the main framebuffer it draws into - each pixel read and written once by
-  the same fragment; a `copyTextureToTexture` copy came out all black on 26.1.2 with no GL
-  error, cause not found). The logo's Background/Text color settings are gone.
-- **Navigator** (`navigator/`): older searchable list of every feature, ranked by
-  `preferences.json` usage counts.
-- **Wurst Options / keybind manager / zoom manager**: `options/`.
-- **AltManager**: `altmanager/`, with `Encryption` writing `alts.encrypted_json`.
-
-## Commands
-
-`Command extends Feature`; `.name args`, parsed by `CmdProcessor` off `ChatOutputListener`.
-`call(String[] args)` throws `CmdError` / `CmdSyntaxError` (both `CmdException`), `printHelp()`
-prints the `syntax` varargs. 52 of them, incl. `.t/.tp/.goto/.path`, `.bind/.binds/.unbind`,
-`.setcheckbox/.setslider/.setmode/.setcolor` (scriptable settings), `.blocklist/.itemlist`,
-`.invsee/.viewnbt/.copyitem/.give/.enchant/.repair`, `.friends/.protect/.annoy/.say`,
-`.toomanyhax`, `.features/.enabledhax/.help`.
-
-Keybinds map a key name to a command string (`KeybindProcessor` → `CmdProcessor`), so
-"toggle hack X" is really the command `.toggle`-style string stored in `keybinds.json`.
-
-## Utilities worth reaching for before writing new code
-
-- `BlockUtils` — `getState`, `getHardness`, `raycast(from, to)`, **`hasLineOfSight(Vec3, Vec3)`**.
-- `RotationUtils` / `Rotation` — `getEyesPos`, `getNeededRotations`, `getAngleToLookVec`,
-  `slowlyTurnTowards`, `limitAngleChange`, `isFacingBox`.
-- `RotationFaker` (via `WURST.getRotationFaker()`) — `faceVectorPacket` (silent/server-side) vs
-  `faceVectorClient` (moves the camera); backed by PreMotion/PostMotion.
-- `EntityUtils` — `getAttackableEntities()`, `IS_ATTACKABLE`, `getLerpedPos/Box(e, partialTicks)`,
-  `distanceToHitboxSq`.
-- `InventoryUtils` — `indexOf(Item|Predicate[, maxSlot])`, `count`, `selectItem(slot)` (handles
-  hotbar vs. shift-click vs. swap), `toNetworkSlot`, creative-mode item helpers.
-- `RenderUtils` — `drawSolidBox`/`drawOutlinedBox`/`drawCrossBox`/`drawNode`(+`…Boxes` batch
-  variants), `drawLine`, `drawTracer(s)`, `drawCurvedLine`, `applyRegionalRenderOffset`,
-  `getCameraPos/Region`, `getRainbowColor`, `toIntColor`.
-- `ChatUtils` — `message/warning/error`, prefix `§7[§cBeast§7]§r `.
-- `ItemUtils`, `BlockBreaker`, `BlockPlacer`, `InteractionSimulator`, `PacketUtils`, `MathUtils`,
-  `ColorUtils`, `RegionPos`, `FakePlayerEntity`, `OverlayRenderer`, `util/json` (`JsonUtils`,
-  `WsonObject`, `JsonException`), `util/text` (`WText`), `util/chunk`.
-- `ai/` — `PathFinder` + `WalkPathProcessor`/`FlyPathProcessor` power `.goto`, Tunneller, TreeBot,
-  FightBot, Follow. `PathProcessor.setCreativeFlying(bool)` toggles creative flight *with* the
-  abilities packet (never assign `abilities.flying` alone).
 
 ## Do it for real, don't fake it (user requirement, 2026-09-30)
 
@@ -370,6 +169,16 @@ does it. When writing or touching a hack:
   it uses `IKeyMapping.setDownIgnoringToggle()` so Toggle Sprint/Sneak keys don't flip.
   Presses wait while any screen is open (vanilla takes no movement input then) unless InvWalk
   is on, so `.jump` from chat fires right after the chat closes.
+  A press is a real key from GLFW up (user, 2026-11-04: "down to the key itself"; CreamyKeys/
+  TipTapShow must show it; no OS-level SendInput - Windows flags it as injected): PRESS/RELEASE
+  go into the callbacks vanilla gave GLFW (captured in `InputConstantsMixin`) right after the
+  frame's `glfwPollEvents` (`RenderSystemMixin`), real scancode + held modifiers - then vanilla's
+  task queue and `KeyboardHandler.keyPress` like any key; not with a screen open (space would
+  click its focused button). `GlfwKeyStateMixin` makes `glfwGetKey/glfwGetMouseButton` report it
+  (a `@WrapMethod` - around Ixeris' cached answer too), `InputConstantsMixin` `isKeyDown` (Fabric's
+  gametest input answers that at HEAD). A used-up press comes up at the next tick's input read,
+  so frames draw it down; pressing again before that keeps it down (no new click).
+  `isActuallyDown()`/`KeyPresser.readPhysical` read only the user's keys.
   Only movement cheats that can't be done with keys (Flight, Jetpack, Speed, NoClip…) keep velocity
   edits.
 - **Aiming at entities:** use the shared engine, never a hand-rolled turn: `util/HumanAim` (the
@@ -447,120 +256,6 @@ does it. When writing or touching a hack:
   `settings/LegitDefaultsMigration` (add a new `Batch` with its own marker name). It only moves settings
   still on the old default.
 
-## Auditing: finding bugs, inefficiencies and extra packets without being told
-
-The user periodically asks for "check everything" with planted or unknown issues and expects them
-found unprompted. Two earlier passes reported "everything is fine" and were wrong (a join crash in
-`KeyPresser` was sitting in plain sight). What went wrong was **reading for plausibility instead of
-checking against rules**. Treat every pass as: assume there are bugs, sweep the **whole tree**
-(not just files touched this session — `git status` / `git diff` only shows recent work, and
-history is squashed), and for each rule below grep for every site rather than sampling.
-
-**Order of work:** run the mechanical sweeps (1–8) across the whole tree first, then the semantic
-checks (9–11) on the fork-heavy hacks (AimAssist, MaceAssist, Killaura*, FightBot, Protect,
-BowAimbot, AutoSprint, Tunneller, AutoLibrarian, Instacart, everything in `util/` that's
-fork-only), then **measure** (12–13). Don't stop at the first finding in a file.
-
-1. **Listener balance.** Every `EVENTS.add(X.class, this)` needs the matching `remove` in
-   `onDisable`. Only always-on OTFs may keep listeners. Also check `onDisable` resets every bit of
-   state `onEnable` doesn't (targets, phases, `CameraAim.reset()`), or the next enable starts stale.
-2. **Stuck keys.** grep `setDown(true)`, `KeyPresser.press`, `keyUse`/`keyShift`/`keyUp`: any key a
-   hack holds must be released in `onDisable` (`IKeyMapping.get(key).resetPressedState()`) for
-   **every** phase it can be disabled in. *Found:* Tunneller (walk/sneak), AutoLibrarian (sneak
-   while placing), Instacart (use while charging) all left keys held.
-3. **Direct packet sends.** grep `getConnection().send(`, `sendPacket`, `new Serverbound`. Each must
-   be inherently fake (Blink, MaceDmg, RemoteView reminder…) or behind a user option; everything
-   else goes through vanilla (`syncSelectedSlot`, `InteractionSimulator`, `KeyPresser`, real
-   inventory clicks). Then the **indirect** sources, which grep for sends won't show: rotations
-   written every tick (float noise → a Rot packet every tick), slot changes and back in one tick,
-   `swing` without an attack, `useItem` re-sent while already using, inventory clicks that open and
-   close the screen repeatedly, `setSprinting`/`setShiftKeyDown` (→ PlayerCommand), key flapping
-   (→ PlayerInput).
-4. **Hacks fighting each other / the user.** A hack must not `setEnabled(true)` another hack as a
-   side effect (it's saved to `enabled-hacks.json` and changes the user's setup). *Found:*
-   AimAssist's auto-combo force-enabled AutoSprint, and AutoSprint then re-pressed sprint during
-   AimAssist's s-tap / crit fall, cancelling both. Fix pattern: the owner exposes a query
-   (`isHoldingSprintOff()`) and the other hack yields.
-5. **Vanilla rules, verified not remembered.** When a hack claims a vanilla effect (crit, sweep,
-   shield disable, keypair, projectile physics), `javap` the deobf jar and read the real check.
-   *Found:* the "crit" combo hit while sprinting — `Player.canCriticalAttack` requires
-   `!isSprinting()`, so it never crit. Duplicate `prepareKeyPair` looked like a bug but
-   `ClientPacketListener.setKeyPair` returns early on the same keys — verify both ways.
-6. **Threads.** Everything off the render thread (netty `PacketInputListener`s, `new Thread`,
-   executors, `CompletableFuture`) must not touch `MC.player`/`level`/`gameMode`/screens/chat
-   except via `MC.execute`/`MC.submit(...).join()`. Collections shared with another thread need
-   copies or concurrent types; never call `entry.getKey()` after removing it from an
-   `IdentityHashMap` (the `KeyPresser` crash). Also count threads: *found* NewChunks started one
-   thread per loaded chunk (thousands on join) → one shared `MinPriorityThreadFactory` executor.
-7. **Parallel streams.** `EntityUtils.getAttackableEntities()` and friends are parallel, so every
-   filter/comparator they call must be read-only. *Found:* `EntitySpeedTracker.getTopSpeed`
-   pruned its map from inside a filter (data race) → reads filter, only `record()` prunes.
-8. **Hot paths.** Per-tick/per-frame code: no disk writes (setting setters and `setEnabled` save
-   files — guard with "only if changed"), no `System.out` (*found:* `MessageCompleter` logged every
-   AutoComplete request and response — spam and a privacy leak), no new threads, no streams over
-   all entities more than once per tick, no allocation-heavy work in `onRender` that could be
-   per tick.
-9. **Target churn.** Picking the "best" target afresh every tick makes the smooth aim restart
-   (reaction delay and all) whenever two candidates swap rank, so the crosshair never lands and it
-   keeps sending rotations. Any aiming hack needs stickiness: keep the previous target while it's
-   still valid (KillauraLegit, Killaura client mode), or hysteresis (FightBot/Protect switch only
-   if the new one is >2 blocks closer). AimAssist (user spec, 2026-10-03): attackers first
-   (hurt you within "Attacker memory", from `ClientboundDamageEventPacket` cause/direct IDs),
-   then closest, then least health within 0.5 blocks of the closest; switches only on death,
-   out of range/sight, the switch key, another entity attacking while the target isn't, or
-   another attacker >0.5 blocks closer than an attacking target. A closer non-attacker or the
-   mouse never takes the lock.
-10. **Stale references.** Any field holding an `Entity` across ticks must re-check `isRemoved()`,
-    `level() == MC.level` and the filters before use (dimension change, death, respawn).
-11. **Math, by simulation not by eye.** Aim/physics code gets a JUnit test against the real
-    classes (fabric-loader-junit makes MC classes available): `HumanAimTest`,
-    `BallisticSolverTest`. A temporary trace test that prints the trajectory found the 4°
-    overshoot (underdamped `HAND_RESPONSE`) that reading the code missed. Delete trace tests
-    afterwards; keep the assertions.
-12. **Packet budget gametest** (`gametest/tests/PacketBudgetTest`). Counts every outgoing packet
-    by class via `ConnectionPacketOutputListener`. Idle: with the always-running hacks on and
-    nothing to do, the counts must equal plain vanilla's (60 TickEnd + 3 Pos per 60 ticks).
-    Engaged: with a still husk off to the side, a hack may send rotations while turning onto it
-    but ≤3 once on target, exactly one swing per attack, and no slot/container/use packets. **When
-    you add or change a hack that runs every tick or aims, add it to this test.** Read the
-    per-type breakdown in `build/run/clientGameTest/logs/latest.log` even when it passes — a
-    surprising zero (e.g. a hack that never acquired the target) is a finding too.
-13. **Diff against upstream** for anything that looks off: fork code is where most bugs are, and
-    upstream may already have fixed a shared bug since the fork point (NoFog, Fullbright,
-    stale-entity checks were all ported that way).
-
-14. **Read the user's real config** (`.minecraft/wurst/settings.json`, `enabled-hacks.json`)
-    when a reported symptom doesn't follow from the defaults. *Found:* "AimAssist stops aiming when
-    the target moves a bit" was the user's saved AimAssist "Filter flying" 0.4 (default 0) being
-    re-checked on the locked target every tick - any jump or knockback dropped it. Also check
-    which other always-on hacks touch the same thing (MaceAssist and BowAimbot also turn the
-    camera, which AimAssist's steering detector took for the mouse). Read-only: never edit them.
-
-Report findings honestly: say what was found, what was fixed, and what was checked and found fine
-(with the reason, e.g. "duplicate keypair is harmless because…"). Never claim "no issues" for a
-category you didn't sweep.
-
-## Beast-specific parts of the fork
-
-- **`util/BeastColors.java`** — the palette. Accent borders/letters are a dark-red→light-red
-  gradient (`0xFF5A0000` → `0xFFFF3A3A`) keyed off **absolute screen X** so one wave sweeps the whole
-  UI; `SELECTED_RED`, `SELECTED_RED_HOVER`, `SELECTED_FILL`, `ICON_BLACK`, `BRAND_RED`,
-  `BRACKET_GRAY`, solid panel shades (`PANEL_BG`, `PANEL_BG_LIGHT`, `PANEL_HOVER`, `ROW_BORDER`,
-  `SELECTED_TINT(_HOVER)`), `SHADOW`, the shield's `GOLD(_DARK/_LIGHT)`. No blue anywhere in
-  the theme (user). Used by `ClickGuiIcons`, `FeatureButton`, `TabGui`, `WurstLogo`, `RenderUtils`,
-  `ChatUtils`, `ToggleAnnouncer`. (Upstream `WurstColors` still exists alongside it.)
-- **`ToggleAnnouncer`** + **`ToggleMessagesOtf`** — "[Beast] Toggled X ON/OFF" in chat and/or the
-  action bar, with separate checkboxes for each; only user-initiated toggles announce.
-- Logo asset `assets/wurst/beast_128.png`; chat prefix `[Beast]`; jar name `Beast-Client`.
-- **`AimAssistHack` is heavily extended** beyond upstream: server-side vs client-side aiming
-  (`FaceTargetSetting`), auto-attack, auto-combo (sprint-reset hits), "Aura-Farming" 360 spin,
-  dodging (random A/D strafes with min/max distance sliders), a switch-target key, and a **music
-  player** (WAV files from `.minecraft/wurst/music/` via `FileSetting`, volume/loop/play-when).
-- Extra combat hacks not in upstream: **`MaceDmgHack`** (fake-Y packet burst for
-  mace damage), **`MaceAssistHack`** (below). Also present: Instacart, MassTpa, KillPotion,
-  MileyCyrus, HeadRoll, ItemGenerator, BuildRandom, ForceOp, CrashChest, AutoLibrarian.
-- `build.gradle` is modified vs. upstream: `withSourcesJar()` removed.
-
 ### AimAssist "Neural network" (user, 2026-10-19)
 
 AimAssist's "Neural network" checkbox (`hacks/aimassist/neural/`): a small MLP picks the keys
@@ -569,6 +264,10 @@ every tick, trained by self-play in `PvpSim` (vanilla rules), learning in game p
 `NeuralObservation.VERSION`/`SIZE` and `NeuralAction.OUTPUTS` must match the shipped
 `assets/wurst/neural/aimassist_pvp.bin` (`ShippedNetFitsTest`) - change them only together with
 a retrain. **Read `docs/claude/neural.md` before any neural, PvpSim or trainer work.**
+Keep full `train start` running while you edit too - it runs at idle priority, which already
+keeps Claude Code from lagging; don't switch to `train lite` for editing (user, 2026-10-25). Stop
+it only for steps that rewrite its own files (widen, teach) or to restart it on new code (delete
+`trainer\ship-pending` first so nothing ships mid-task).
 
 ### Features ported from other clients (user, 2026-10-18)
 
@@ -583,52 +282,13 @@ unread code, nothing server-disrupting. Gametest `PortedFeaturesTest` lists ever
 A port of the **BetterMaceSwap** mod into one hack (attribute swapping, stun slam, pearl catch,
 wind charges, lunge swap, yaw-only mace aim, trigger bot, auto chestplate, cobweb on right
 click). Trigger bot = current geometry once per tick, no prediction; the aim is yaw only.
+Stun slam = axe hit in tick N (the click itself, nothing extra sent), mace smash in N+1
+(`maceassist/StunSlamPlan`); backstab and spear-reach variants. These come from XCOW's and
+Corzen01's videos (user, 2026-11-11), and the vanilla rules were checked in the bytecode.
 **Read `docs/claude/maceassist.md` before changing it** - its design points are deliberate.
-
-## 26.1.2 API notes (things that changed and cost time)
-
-- `Player extends Avatar extends LivingEntity`; `Mannequin` and `ClientMannequin` are new.
-- `Inventory.getSelectedSlot()` / `setSelectedSlot(int)` are public — no accessor mixin needed
-  (BetterMaceSwap needed one for `Inventory.selected`).
-- `Entity.fallDistance` is a public **double** field.
-- Enchantment checks: `stack.get(DataComponents.ENCHANTMENTS)` → `ItemEnchantments.keySet()` of
-  `Holder<Enchantment>`, then `holder.is(Enchantments.DENSITY)`. `AutoArmor`, `AutoTool`, `EnchantCmd`
-  etc. instead look up `registryAccess().lookup(Registries.ENCHANTMENT)` for levels.
-- `ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, entity)` then
-  `MC.level.clip(ctx)` — or just use `BlockUtils.hasLineOfSight`.
-- Spears exist as items (`Items.WOODEN_SPEAR` … `NETHERITE_SPEAR`, tag `ItemTags.SPEARS`), but there
-  is **no** `SpearItem` class. `MaceItem` and `AxeItem` do exist.
-- `MultiPlayerGameMode.attack(Player, Entity)`, `.useItem(Player, InteractionHand)`,
-  `.piercingAttack(PiercingWeapon)`.
-- Rendering is `PoseStack` + `GuiGraphicsExtractor`; `RenderPipelines` / `WurstRenderLayers` /
-  `WurstShaderPipelines` wrap the new pipeline API.
-
-To confirm any vanilla signature without guessing, the deobfuscated jar is at
-`~/.gradle/caches/fabric-loom/minecraftMaven/net/minecraft/minecraft-merged-deobf/26.1.2/`;
-`unzip -l` it to find a class and `javap -classpath <dir> <fqcn>` to read the members.
 
 ## Tests
 
-- `src/test/java/net/wurstclient/util/` — JUnit tests for `Rotation`, `RotationUtils`, `HumanAim`
-  (settling, no overshoot, tracking lag), `BallisticSolver` (hits at range, moving targets) and
-  `TargetPredictor` (hit rates against simulated strafers, < 1 ms per tick) and `PidAimTest`
-  (PID aim vs the old ease-out: landing, overshoot, resting, strafers), `YawSpringTest`
-  (MaceAssist's smooth yaw-only turn: no overshoot or speed jumps, tracking, resuming after
-  `hold`).
-- `src/gametest/` — in-game tests (`AltManagerTest`, `VanillaSpoofTest`, `KeyPresserTest`,
-  `PacketBudgetTest`, `AutoMineHackTest`, `FreecamHackTest`, `NoFallHackTest`, `XRayHackTest`, …)
-  run via `runClientGameTest` / `runClientGameTestWithMods`; the whole suite passes (exit 0,
-  "Test complete" in `build/run/clientGameTest/logs/latest.log`). Every `SingleplayerTest` ends
-  with a screenshot compared to one clean-world template, so a test must leave nothing behind:
-  clear chat, the action bar (toggle announcements), particles, dropped items / XP, wait ~25 ticks
-  for death animations and ~7 ticks after a `tp` rotation. Failed runs keep their PNGs in
-  `build/run/clientGameTest/screenshots/` — look at them before guessing.
-  The in-world tests run at `/tick rate` `WurstTest.TICK_RATE` (60), MaceAssist and ScaffoldWalk
-  first. That only works because per-frame aim (`CameraAim`, AimAssist's frame aim, ScaffoldWalk's
-  spring) runs on `util/GameClock` - ticks that actually ran + the frame's partial tick, 50 ms each -
-  not `System.nanoTime`; the test client runs at most one tick per frame, so real time x tick rate
-  would be wrong too. New per-frame aim code must use `GameClock.nanoTime()`.
-- **More test details** - the perf-mod test client and JVM flags, quick `gametest` rounds, the
-  real-anticheat tests (`AnticheatTest`, Grim + Intave) and the per-feature sweep
-  (`AnticheatFeatureSweep`) with every trap and finding: **`docs/claude/tests.md`**. Read it
-  before running or changing gametests or anticheat tests.
+JUnit tests in `src/test/java` (HumanAim, BallisticSolver, TargetPredictor, the neural net/PvpSim/trainer);
+in-game gametests in `src/gametest/` (`gametest` script, real Grim/Intave/vanilla servers). Every
+trap, flag and rule: **`docs/claude/tests.md`** - read it before running or changing tests.

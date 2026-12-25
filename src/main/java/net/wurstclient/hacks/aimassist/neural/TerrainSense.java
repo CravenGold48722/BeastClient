@@ -88,7 +88,7 @@ public final class TerrainSense
 		for(int d = 0; d < DIRECTIONS; d++)
 		{
 			double ca = DIR_COS[d], sa = DIR_SIN[d];
-			// direction d: 0 = toward them, 2 = to your left, 4 = away
+			// direction d: 0 = toward opp, 2 = to left, 4 = away from dem
 			double dx = ax * ca + sx * sa, dz = az * ca + sz * sa;
 			double wall = ray, drop = ray;
 			for(double t = rayStep; t <= ray; t += rayStep)

@@ -21,15 +21,15 @@ public final class CandyTest
 	public void streaksScale()
 	{
 		assertStreak(Candy.REGULAR, 1 + 2 + 3 + 4 + 5);
-		assertStreak(Candy.CRIT, 1 + 2 + 3 + 5 + 8);
+		assertStreak(Candy.CRIT, 2 + 3 + 5 + 8 + 13);
 		assertStreak(Candy.SPRINT, 1 + 2 + 4 + 8 + 16);
 	}
 	
 	@Test
 	public void webbedOpponentsPayForCrits()
 	{
-		assertStreak(Candy.CRIT, 1 + 2 + 4 + 8 + 16, true);
-		assertStreak(Candy.SPRINT, 1 + 2 + 3 + 4 + 5, true);
+		assertStreak(Candy.CRIT, 3 + 4 + 6 + 10 + 18, true);
+		assertStreak(Candy.SPRINT, 0.5 + 1 + 1.5 + 2 + 2.5, true);
 		assertStreak(Candy.REGULAR, 0.5 + 1 + 1.5 + 2 + 2.5, true);
 	}
 	
@@ -39,14 +39,14 @@ public final class CandyTest
 		Candy c = new Candy();
 		c.reset(0);
 		c.trapped(0, 20); // 10
-		c.hit(Candy.CRIT, 30, 20, true); // 1 + 5
-		c.hit(Candy.CRIT, 60, 20, true); // 2, too late for the bonus
-		assertEquals(18, c.total());
+		c.hit(Candy.CRIT, 30, 20, true); // 3 + 5
+		c.hit(Candy.CRIT, 60, 20, true); // 4 + 5
+		assertEquals(27, c.total());
 		for(int t = 61; t < 70; t++) // one jump: paid once
 			c.tick(t, 2, false, true, true, 20);
 		c.tick(70, 2, false, true, false, 20);
 		c.tick(71, 2, false, true, true, 20); // the next one
-		assertEquals(20, c.total());
+		assertEquals(29, c.total());
 	}
 	
 	private static void assertStreak(int type, double total)
@@ -63,13 +63,13 @@ public final class CandyTest
 	}
 	
 	@Test
-	public void streakEndsAfterFiveSecondsOrAHit()
+	public void streakEndsAfterTwoSecondsOrAHit()
 	{
 		Candy c = new Candy();
 		c.hit(Candy.SPRINT, 0, 20, false);
-		c.hit(Candy.SPRINT, 101, 20, false);
+		c.hit(Candy.SPRINT, 41, 20, false);
 		assertEquals(2, c.total());
-		c.hit(Candy.SPRINT, 120, 20, false);
+		c.hit(Candy.SPRINT, 60, 20, false);
 		assertEquals(4, c.total());
 		c.hurt(130);
 		assertEquals(4 / 2 - 5, c.total());

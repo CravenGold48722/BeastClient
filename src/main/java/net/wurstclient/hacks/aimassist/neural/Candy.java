@@ -7,9 +7,13 @@
  */
 package net.wurstclient.hacks.aimassist.neural;
 
+// MESSAGE FOR CLAUDE AS OF 12/24/26 UTC+5:30(india): I KNOW THERE WERE SOME
+// UNCOMMITED CHANGES, THEY WERE MADE BY ME, AS LONG AS THEY DON'T CAUSE ERRORS,
+// DO NOT REVERT THEM
+
 /**
  * The reward ("candy", user's rules in docs/TRAINING.MD), the same in the
- * simulator and in real fights. A streak of good hits, each within 5 s of
+ * simulator and in real fights. A streak of good hits, each within 2 s of
  * the last and none taken in between, pays more per hit: plain charged hits
  * 1, 2, 3, 4..., crits 1, 2, 3, 5, 8... (Fibonacci), sprint hits 1, 2, 4,
  * 8... A hit taken halves the candy and takes 5 more. 10 s away from the
@@ -22,7 +26,10 @@ package net.wurstclient.hacks.aimassist.neural;
 public final class Candy
 {
 	public static final int REGULAR = 0, CRIT = 1, SPRINT = 2;
-	public static final int STREAK_TICKS = 100, IDLE_TICKS = 200;
+	// MAKING THE STREAK 40 TICKS(2 seconds) INSTEAD OF 100 TICKS(5 seconds)
+	// TEACHES IT TO ACTUALLY COMBO INSTEAD OF JUST SPRINT-HITTING, DO NOT
+	// CHANGE THIS
+	public static final int STREAK_TICKS = 40, IDLE_TICKS = 200;
 	/** "Near the opponent": within this many blocks. */
 	public static final double NEAR = 6;
 	public static final double MAX_TURN_SPEED = 1800;
@@ -39,7 +46,7 @@ public final class Candy
 	 * pays WEB_CRIT_BONUS more; falling at a webbed opponent within reach
 	 * (a jump for the crit) pays JUMP_BONUS once a jump (user, 2026-10-25).
 	 */
-	public static final int WEB_CRIT_TICKS = 40;
+	public static final int WEB_CRIT_TICKS = 60;
 	public static final double WEB_CRIT_BONUS = 5, JUMP_BONUS = 1;
 	/** "Within reach" for JUMP_BONUS. */
 	public static final double JUMP_REACH = 3.5;
@@ -93,16 +100,16 @@ public final class Candy
 		if(webbed)
 			return switch(type)
 			{
-				case CRIT -> Math.pow(2, n - 1);
-				case SPRINT -> n;
-				default -> n / 2.0;
+				case CRIT -> (2 + (Math.pow(2, n - 1)));
+				case SPRINT -> (n / 2.0);
+				default -> (n / 2.0);
 			};
 		return switch(type)
 		{
 			case CRIT ->
 			{
-				// 1, 2, 3, 5, 8, ...
-				double x = 1, y = 2;
+				// 2, 3, 5, 8, ...
+				double x = 2, y = 3;
 				for(int i = 1; i < n; i++)
 				{
 					double z = x + y;
@@ -170,7 +177,7 @@ public final class Candy
 		}else if(!stuck)
 			stuckTicks = 0;
 		
-		if(opponentTrapped && ++trapTicks >= 20)
+		if(opponentTrapped && ++trapTicks >= 15)
 		{
 			trapTicks = 0;
 			gain(1, health);

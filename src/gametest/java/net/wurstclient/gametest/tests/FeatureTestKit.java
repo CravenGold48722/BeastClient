@@ -73,7 +73,7 @@ import net.wurstclient.util.Rotation;
  */
 abstract class FeatureTestKit
 {
-	static final String BOT = "Wurst-Bot";
+	static final String BOT = "Beast-Bot";
 	static final String FAIL = "DIDN'T WORK: ";
 	
 	/** Ticks after a feature is off for late flags (setbacks, verdicts). */

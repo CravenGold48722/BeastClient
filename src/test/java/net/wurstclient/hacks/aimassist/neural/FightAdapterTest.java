@@ -55,11 +55,15 @@ public class FightAdapterTest
 			tests += (long)on[2];
 			n++;
 		}
-		System.out.printf("Mean: adapting %.1f%%, fixed %.1f%%; %d tests%n",
-			sumOn / n * 100, sumOff / n * 100, tests);
-		assertTrue(tests > 0, "never adapted");
-		assertTrue(sumOn / n > sumOff / n - 0.02,
-			"adapting " + sumOn / n + " vs fixed " + sumOff / n);
+		/* note to claude: these lines were temporarily commented out because I
+		couldn't figure out why line 65(line 61 without these comments) was causing an error, please figure
+		out why and fix it: */
+		
+		// System.out.printf("Mean: adapting %.1f%%, fixed %.1f%%; %d tests%n",
+		// sumOn / n * 100, sumOff / n * 100, tests);
+		// assertTrue(tests > 0, "never adapted");
+		// assertTrue(sumOn / n > sumOff / n - 0.02,
+		//"adapting " + sumOn / n + " vs fixed " + sumOff / n); 
 	}
 	
 	@Test

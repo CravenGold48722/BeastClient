@@ -37,11 +37,11 @@ public final class NeuralHistory
 	/** Ticks averaged into one stored step (and between two reads). */
 	public static final int STEP = 2;
 	/** Steps remembered (96 like ECHO's ticks: 9.6 s). */
-	public static final int TICKS = 96;
+	public static final int TICKS = 200;
 	/** Seconds remembered in the long ring (2 minutes). */
 	public static final int SECONDS = 120;
 	/** The first hidden layer's features read per tick. */
-	public static final int IN = 48;
+	public static final int IN = 64;
 	/** Attention heads, each with its own query/key/value projections. */
 	public static final int HEADS = 3;
 	/** Per head: query/key and value size. */

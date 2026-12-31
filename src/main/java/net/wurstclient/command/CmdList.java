@@ -20,6 +20,7 @@ public final class CmdList
 	public final AboveGroundCmd aboveGroundCmd = new AboveGroundCmd();
 	public final AddAltCmd addAltCmd = new AddAltCmd();
 	public final AnnoyCmd annoyCmd = new AnnoyCmd();
+	public final AntiHideCmd antiHideCmd = new AntiHideCmd();
 	public final AuthorCmd authorCmd = new AuthorCmd();
 	public final AutoBuildCmd autoBuildCmd = new AutoBuildCmd();
 	public final AutoFlyCmd autoFlyCmd = new AutoFlyCmd();

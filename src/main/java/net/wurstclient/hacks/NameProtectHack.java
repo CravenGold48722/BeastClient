@@ -60,8 +60,16 @@ public final class NameProtectHack extends Hack
 			String name =
 				info.getProfile().name().replaceAll("\u00a7(?:\\w|\\d)", "");
 			
-			if(string.contains(name))
+			// (a name of nothing but formatting codes is blank by now, and
+			// every text contains that)
+			if(!name.isBlank() && string.contains(name))
 				return string.replace(name, "\u00a7oPlayer" + i + "\u00a7r");
+			
+			String realName =
+				WURST.getHax().antiHideHack.getRealName(info.getProfile().id());
+			if(realName != null && string.contains(realName))
+				return string.replace(realName,
+					"\u00a7oPlayer" + i + "\u00a7r");
 		}
 		
 		for(AbstractClientPlayer player : MC.level.players())

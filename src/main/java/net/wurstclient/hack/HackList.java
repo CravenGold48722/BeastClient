@@ -48,6 +48,7 @@ public final class HackList implements UpdateListener
 		new AntiCheatDetectHack();
 	public final AntiDropHack antiDropHack = new AntiDropHack();
 	public final AntiFovHack antiFovHack = new AntiFovHack();
+	public final AntiHideHack antiHideHack = new AntiHideHack();
 	public final AntiHungerHack antiHungerHack = new AntiHungerHack();
 	public final AntiKnockbackHack antiKnockbackHack = new AntiKnockbackHack();
 	public final AntiProjectileHack antiProjectileHack =

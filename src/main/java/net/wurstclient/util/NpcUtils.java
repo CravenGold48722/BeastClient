@@ -31,9 +31,10 @@ public final class NpcUtils
 	{
 		if(player == null)
 			return true;
-		
-		return isLikelyNpc(player.getUUID(),
-			player.getName() == null ? null : player.getName().getString());
+			
+		// (the server's name for them, like the tab list's that it's compared
+		// to; getName() is the real one while AntiHide is on)
+		return isLikelyNpc(player.getUUID(), player.getGameProfile().name());
 	}
 	
 	public static boolean isLikelyNpc(UUID uuid, String rawName)

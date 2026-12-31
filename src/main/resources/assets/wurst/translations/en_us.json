@@ -370,6 +370,7 @@
   "key.wurst.zoom": "Zoom",
   "description.wurst.hack.anticheatdetect": "Detects the AntiCheat of the server and notifies you.",
   "description.wurst.hack.antifov": "Prevents potion effects from changing your field of view, so Slowness no longer zooms the camera in and Speed no longer zooms it out.",
+  "description.wurst.hack.antihide": "Shows players in /hide (nick, disguise) as who they really are: their own skin, name tag and tab list entry, looking just like everyone else's.\n\nWorks when the server leaves a hidden player's ID as it is, or gives them away another way. It asks Mojang whose ID it is - only for players whose skin data doesn't match their name.\n\nIf someone stays hidden, §l.antihide§r says what's known about the players around you.",
   "description.wurst.hack.bedesp": "Highlights nearby beds",
   "description.wurst.hack.bedrockstash": "Highlights enclosed bedrock pockets and stash spaces near your current bedrock layer, with separate colors for air and breakable interiors.",
   "description.wurst.hack.breadcrumbs": "Draws a trail behind you so you can see where you have been.",

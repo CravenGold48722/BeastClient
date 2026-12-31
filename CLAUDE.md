@@ -51,6 +51,7 @@ Don't commit unrelated leftovers you didn't make without asking; never force-pus
 | Neural network, PvpSim, trainer, `train.ps1` | `docs/claude/neural.md` |
 | MaceAssist | `docs/claude/maceassist.md` |
 | ScaffoldWalk | `docs/claude/scaffoldwalk.md` |
+| AntiHide (players in /hide) | `docs/claude/antihide.md` |
 | ClickGUI look/bar/animations | `docs/claude/gui.md` |
 | Porting from CevAPI/Meteor | `docs/claude/ported-features.md` |
 | Test client, gametest rounds, Grim/Intave tests | `docs/claude/tests.md` |
@@ -283,8 +284,8 @@ unread code, nothing server-disrupting. Gametest `PortedFeaturesTest` lists ever
 ### MaceAssistHack (COMBAT)
 
 A port of the **BetterMaceSwap** mod into one hack (attribute swapping, stun slam, pearl catch,
-wind charges, lunge swap, yaw-only mace aim, trigger bot, auto chestplate, cobweb on right
-click). Trigger bot = current geometry once per tick, no prediction; the aim is yaw only.
+wind charges, lunge swap, dash and spear-mace chains, d-tap, yaw-only mace aim, trigger bot, auto
+chestplate, cobweb on right click). Trigger bot = current geometry once per tick, no prediction; the aim is yaw only.
 Stun slam = axe hit in tick N (the click itself, nothing extra sent), mace smash in N+1
 (`maceassist/StunSlamPlan`); backstab and spear-reach variants. These come from XCOW's and
 Corzen01's videos (user, 2026-11-11), and the vanilla rules were checked in the bytecode.

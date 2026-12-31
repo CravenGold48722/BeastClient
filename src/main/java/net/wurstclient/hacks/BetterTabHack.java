@@ -85,7 +85,10 @@ public final class BetterTabHack extends Hack
 			return vanilla;
 		
 		Component name = vanilla;
-		String profileName = info.getProfile().name();
+		String realName =
+			WURST.getHax().antiHideHack.getRealName(info.getProfile().id());
+		String profileName =
+			realName != null ? realName : info.getProfile().name();
 		Integer color = null;
 		if(highlightSelf.isChecked() && MC.player != null
 			&& info.getProfile().id().equals(MC.player.getGameProfile().id()))

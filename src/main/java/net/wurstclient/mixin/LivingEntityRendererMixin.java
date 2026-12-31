@@ -20,7 +20,8 @@ import net.wurstclient.WurstClient;
 public abstract class LivingEntityRendererMixin
 {
 	/**
-	 * Forces the nametag to be rendered if configured in NameTags.
+	 * Forces the nametag to be rendered if configured in NameTags, and gives
+	 * players in /hide theirs back (AntiHide).
 	 */
 	@Inject(
 		method = "shouldShowName(Lnet/minecraft/world/entity/LivingEntity;D)Z",
@@ -34,6 +35,14 @@ public abstract class LivingEntityRendererMixin
 		// return true immediately after the distance check
 		if(WurstClient.INSTANCE.getHax().nameTagsHack
 			.shouldForcePlayerNametags())
+		{
 			cir.setReturnValue(true);
+			return;
+		}
+		
+		Boolean hidden = WurstClient.INSTANCE.getHax().antiHideHack
+			.shouldShowNameTag(entity);
+		if(hidden != null)
+			cir.setReturnValue(hidden);
 	}
 }

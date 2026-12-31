@@ -56,6 +56,7 @@ $ScheduledPriority = "Idle"
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 . "$PSScriptRoot\game-folder.ps1"
+. "$PSScriptRoot\build-copy.ps1"
 $Dir = Join-Path $Neural "trainer"
 $Jar = Join-Path $Dir "beast-trainer.jar"
 $Log = Join-Path $Dir "train.log"
@@ -119,19 +120,28 @@ function Find-Java {
 
 function Update-Jar([switch]$noDaemon) {
 	New-Item -ItemType Directory -Force $Dir | Out-Null
-	Push-Location $Repo
-	try {
-		# lite: no Gradle daemon left behind (~0.5-1 GB idle for 3 h) for a
-		# build that happens a few times a day
-		$daemon = if ($noDaemon) { "--no-daemon" } else { "--daemon" }
-		& .\gradlew.bat neuralTrainerJar -q -PnoAnticheat $daemon | Out-Host
-		$ok = $LASTEXITCODE -eq 0
-	} finally { Pop-Location }
-	$built = Join-Path $Repo "build\neural\beast-trainer.jar"
+	# in the automatic builds' own copy of the project (build-copy.ps1)
+	$built = Join-Path $BuildCopy "build\neural\beast-trainer.jar"
+	$buildLog = Join-Path $Dir "trainer-build.log"
+	$copy = Enter-BuildCopy 60
+	if ($copy) {
+		try {
+			Sync-BuildCopy
+			# lite: no Gradle daemon left behind (~0.5-1 GB idle for 3 h) for a
+			# build that happens a few times a day
+			$daemon = if ($noDaemon) { "--no-daemon" } else { "--daemon" }
+			$ok = Invoke-BuildCopy "neuralTrainerJar -q -PnoAnticheat $daemon" $buildLog
+		} finally { $copy.Close() }
+	} else {
+		# a ship has it, and that builds the trainer first
+		$ok = $true
+	}
 	if ($ok -and (Test-Path $built)) {
 		Copy-Item $built $Jar -Force
 	} elseif (Test-Path $Jar) {
-		Write-Host "Build failed - using the trainer from last time."
+		Write-Host "Build failed - using the trainer from last time ($buildLog)."
+		Note "the trainer didn't build, going on with the one from last time:"
+		Get-BuildErrors $buildLog | ForEach-Object { Note $_ }
 	} else {
 		throw "Couldn't build the trainer."
 	}

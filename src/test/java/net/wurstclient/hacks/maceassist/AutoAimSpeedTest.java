@@ -123,10 +123,9 @@ public class AutoAimSpeedTest
 					double untilLands = t < lands ? lands - t : NEVER;
 					max = AutoAimSpeed.speed(left, ground - t,
 						Math.min(Math.max(0, reach - t), untilLands));
-					aim.hurryReaction(now, ground - t);
-					yield.setMayHesitate(
-						ground - t > CameraAim.TIME_TO_HESITATE);
 				}
+				aim.hurryReaction(now, ground - t);
+				yield.setMayHesitate(ground - t > CameraAim.TIME_TO_HESITATE);
 				aim.setPullGain(
 					yield.update(0, lastStep, need, FRAME, now / 1_000_000L));
 				float before = aim.getYaw();
@@ -176,6 +175,10 @@ public class AutoAimSpeedTest
 					// (below 6 blocks there's 0.2 s for it, reaction included)
 					if(height >= 20 || height >= 10 && angle <= 90)
 						assertTrue(auto.onIt > 0.97, drop + ": " + auto);
+					// a fixed speed too: 60-67% on strafing targets while it
+					// hesitated right up to the hit
+					if(height >= 10 && angle <= 90)
+						assertTrue(fixed.onIt > 0.97, drop + ": 635, " + fixed);
 					assertTrue(auto.onIt >= fixed.onIt - 0.02,
 						drop + ": 635 is better, " + fixed);
 					// with time to spare, no snapping

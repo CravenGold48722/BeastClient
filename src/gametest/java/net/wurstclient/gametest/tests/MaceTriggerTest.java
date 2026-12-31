@@ -491,7 +491,9 @@ public final class MaceTriggerTest extends SingleplayerTest
 	 * Mace drops with the "auto" aim speed, from low and high, facing well
 	 * away from the target; and onto one that's in the air as well, lands
 	 * first and runs off. The mace has to land every time, and the turn may
-	 * not be faster than it has to.
+	 * not be faster than it has to. Then with a speed set by hand, onto one
+	 * that strafes all the way: it has to stay on it (it hesitated there,
+	 * 2026-12-31).
 	 */
 	private void testAutoAimSpeed()
 	{
@@ -504,13 +506,17 @@ public final class MaceTriggerTest extends SingleplayerTest
 		try
 		{
 			setUp(spot, target);
-			runWurstCommand("setslider MaceAssist Aim_speed 0");
 			
-			// {height, degrees off, lands first and runs}
-			for(int[] drop : new int[][]{{10, 90, 0}, {14, 150, 0},
-				{30, 170, 0}, {14, 90, 1}, {30, 150, 1}})
+			// {height, degrees off, 1 = lands first and runs, 2 = strafes,
+			// aim speed (0 = auto)}
+			for(int[] drop : new int[][]{{10, 90, 0, 0}, {14, 150, 0, 0},
+				{30, 170, 0, 0}, {14, 90, 1, 0}, {30, 150, 1, 0},
+				{14, 90, 2, 0}, {10, 90, 2, 635}, {14, 60, 2, 635},
+				{20, 90, 2, 635}})
 			{
-				boolean runs = drop[2] == 1;
+				runWurstCommand("setslider MaceAssist Aim_speed " + drop[3]);
+				boolean runs = drop[2] == 1, strafes = drop[2] == 2;
+				int on = 0, late = 0;
 				moveTarget(spot);
 				runCommand(
 					"execute as @e[type=husk] run data merge entity @s {Health:"
@@ -538,6 +544,12 @@ public final class MaceTriggerTest extends SingleplayerTest
 							ran += 0.28;
 						moveTarget(spot.add(0, Math.max(0, (up - 9) / 4), ran));
 					}
+					if(strafes)
+					{
+						// A-D, half a second each way
+						ran += t / 10 % 2 == 0 ? 0.28 : -0.28;
+						moveTarget(spot.add(0, 0, ran));
+					}
 					context.waitTick();
 					float newYaw =
 						context.computeOnClient(mc -> mc.player.getYRot());
@@ -561,9 +573,14 @@ public final class MaceTriggerTest extends SingleplayerTest
 								Math.toRadians(mc.player.getYRot() - toYaw));
 					});
 					turn.append(String.format(Locale.ROOT, " %.0f", step));
-					if(runs && up < 8)
+					if((runs || strafes) && up < 8)
+					{
 						turn.append(String.format(Locale.ROOT,
 							"(%.1f up, %.2f)", up, beside));
+						late++;
+						if(Math.abs(beside) <= 0.3)
+							on++;
+					}
 					if(context.computeOnClient(mc -> mc.player.onGround()))
 						break;
 				}
@@ -571,10 +588,12 @@ public final class MaceTriggerTest extends SingleplayerTest
 				
 				float dealt = before - getTargetHealth(target);
 				logger.info(
-					"Auto aim: {} up, {} off{}: {} damage, at most {} deg/s;"
-						+ " per tick:{}",
-					drop[0], drop[1], runs ? ", it lands first and runs" : "",
-					dealt, Math.round(fastest), turn);
+					"Aim speed {}: {} up, {} off{}: {} damage, at most {} deg/s,"
+						+ " on it {} of the last {} ticks; per tick:{}",
+					drop[3] == 0 ? "auto" : drop[3], drop[0], drop[1],
+					runs ? ", it lands first and runs"
+						: strafes ? ", it strafes" : "",
+					dealt, Math.round(fastest), on, late, turn);
 				if(dealt < 10)
 					throw new RuntimeException("No mace smash from " + drop[0]
 						+ " up, " + drop[1] + " degrees off");

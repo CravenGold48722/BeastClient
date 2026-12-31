@@ -1268,27 +1268,24 @@ public final class MaceAssistHack extends Hack
 		// A hit needs the rotation sent last tick on it as well as this one's
 		// (HitCheck), and someone running off moves most of their half width
 		// in between: aim half a tick ahead of them, so both are.
-		if(aimSpeed.getValue() == AUTO)
-		{
-			Vec3 perTick =
-				HumanAim.relativeVelocity(lockedTarget, MC.player).scale(0.05);
-			Vec3 lead = new Vec3(perTick.x, 0, perTick.z).scale(0.5);
-			if(lead.length() > MAX_LEAD)
-				lead = lead.normalize().scale(MAX_LEAD);
-			point = point.add(lead);
-		}
+		Vec3 perTick =
+			HumanAim.relativeVelocity(lockedTarget, MC.player).scale(0.05);
+		Vec3 lead = new Vec3(perTick.x, 0, perTick.z).scale(0.5);
+		if(lead.length() > MAX_LEAD)
+			lead = lead.normalize().scale(MAX_LEAD);
+		point = point.add(lead);
 		
 		// turned like AimAssist (the reference video), giving way to your
 		// mouse (user, 2026-11-03: "smooth, EXTREMELY human, and easy to pull
-		// away from")
+		// away from"). At any speed it knows how long is left until the hit:
+		// a fixed one that still hesitated in the last second was on a
+		// strafing target only 60-67% of the time (2026-12-31).
 		cameraAim.assistYaw(lockedTarget, point.subtract(drawnOffset),
 			partialTicks, yawTolerance(footprint, eyes, point),
 			humanizeAim.isChecked(),
-			aimSpeed.getValue() == AUTO ? this::autoAimSpeed
-				: left -> Math.min(aimSpeed.getValue(),
-					Math.max(340, 8 * left)),
-			aimSpeed.getValue() == AUTO ? untilGround - sinceAimTimes()
-				: Double.POSITIVE_INFINITY);
+			aimSpeed.getValue() == AUTO ? this::autoAimSpeed : left -> Math
+				.min(aimSpeed.getValue(), Math.max(340, 8 * left)),
+			untilGround - sinceAimTimes());
 		
 		// Settled once there and the target isn't sliding across your view;
 		// while it is, the aim keeps following it smoothly instead of

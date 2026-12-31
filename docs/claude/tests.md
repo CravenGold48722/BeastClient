@@ -33,15 +33,20 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
 
 - **Test client = performance mods + lowest graphics + tuned JVM (user, 2026-10-16).**
   `preparePerfMods` (build.gradle, after `deleteGameTestRunDir`) copies - never moves - the
-  performance mods from `-PperfModsDir` (default the user's `.minecraft/mods`: Sodium, Sodium
-  Extra, ImmediatelyFast, EntityCulling, MoreCulling, CullLeaves, BetterBlockEntities, Particle
-  Core, FerriteCore, ModernFix, SmoothJoin, Lithium, BadOptimizations, Debugify,
-  Krypton, Ixeris, Fast IP Ping + cloth-config, fzzy_config, fabric-language-kotlin) and writes
+  performance mods from `-PperfModsDir` (default the mods folder in `scripts/game-folder.ps1`,
+  OneClient's since 2026-12-31: Sodium, Sodium Extra, ImmediatelyFast, EntityCulling, MoreCulling,
+  CullLeaves, OBE, FerriteCore, ModernFix, Lithium, BadOptimizations, ScalableLux, VMP, FastNoise,
+  PAPI, Quick Pack, Krypton, Fast IP Ping + their libraries; Particle Core, Debugify and Ixeris
+  too while they're enabled there; it warns about the ones it didn't find) and writes
   an `options.txt` with the lowest graphics, except what tested features change or need to show
   (vignette, bobbing, hurt tilt, screen/FOV effects, gamma, FOV, GUI scale). Left out: Dynamic
   FPS (throttles a background window; the client runs at most one tick per frame) and Moonrise
   (closing the test world deadlocked the harness on the first run). `-PnoPerfMods` /
   `gametest -noperfmods` runs without them; the screenshot templates are recorded with them.
+  These mods decide `loader_version` too: Sodium Extra 0.9.6 needs Fabric Loader 0.20.1, and with
+  0.19.5 the game waited behind Fabric's "Incompatible mods" window (`gametest.ps1` stops it and
+  names the mod now). ModernFix's line on the title screen is off (`mixin.feature.branding`): it
+  has the version in it and isn't in the template.
   Sodium 0.9.2 threw "Global terrain uniforms have not been updated" on every Fabric test
   screenshot (the screenshot's extra `GameRenderer.render` skips the extract step where Sodium
   re-arms its uniforms) - gametest `SodiumUniformsMixin` re-arms them at the end of each frame.
@@ -190,7 +195,9 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
   brand, other custom payloads, login-query answers, non-vanilla known packs; "NOT VANILLA" if
   on isn't brand vanilla / nothing else. First result: on = vanilla on all three; off = brand
   fabric + `minecraft:register` (+5 Fabric API channels, a login answer and a data pack on
-  Grim's Fabric-API server). A failing `buildIntave` (repo.codemc.io down for a Geyser
+  Grim's Fabric-API server). `../Testing2` is https://github.com/intave/intave at `4f18a06dc`; its
+  five root build files had been overwritten with copies of other files and were taken from that
+  commit again (2026-12-31). A failing `buildIntave` (repo.codemc.io down for a Geyser
   snapshot) can be skipped with `./gradlew runClientGameTest -x buildIntave ...` when Intave's
   source is unchanged.
 - **Every feature on both anticheats (`AnticheatFeatureSweep`, user, 2026-10-13):** each hack

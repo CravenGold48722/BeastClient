@@ -60,10 +60,9 @@ public class OnlineLearnerTest
 	@Test
 	public void adaptsToAnOpponentItOnlyWatched()
 	{
-		NeuralPolicy shipped = NeuralPolicy.get();
-		assertNotNull(shipped);
-		int[] sizes = shipped.getSizes();
-		float[] general = shipped.getParams();
+		TestNet net = TestNet.get();
+		int[] sizes = net.getSizes();
+		float[] general = net.getParams();
 		OnlineLearner learner = new OnlineLearner(null, sizes, general);
 		// a fixed player: the tuner's evaluation fights are seeded from it
 		Profile p = learner.profile(new UUID(0x5EEDL, 42));
@@ -144,10 +143,9 @@ public class OnlineLearnerTest
 	@Test
 	public void keepsWhatItLearnedInFights(@TempDir Path dir)
 	{
-		NeuralPolicy shipped = NeuralPolicy.get();
-		int[] sizes = shipped.getSizes();
-		OnlineLearner learner =
-			new OnlineLearner(dir, sizes, shipped.getParams());
+		TestNet net = TestNet.get();
+		int[] sizes = net.getSizes();
+		OnlineLearner learner = new OnlineLearner(dir, sizes, net.getParams());
 		UUID id = UUID.randomUUID();
 		Profile p = learner.profile(id);
 		float[] in = new float[NeuralObservation.SIZE];
@@ -164,8 +162,7 @@ public class OnlineLearnerTest
 		assertTrue(moved);
 		
 		learner.saveDirty(true);
-		OnlineLearner again =
-			new OnlineLearner(dir, sizes, shipped.getParams());
+		OnlineLearner again = new OnlineLearner(dir, sizes, net.getParams());
 		again.load();
 		Profile q = again.profile(id);
 		again.decide(q, in);
@@ -179,10 +176,10 @@ public class OnlineLearnerTest
 	@Test
 	public void noticesAStyleChange()
 	{
-		NeuralPolicy shipped = NeuralPolicy.get();
-		float[] general = shipped.getParams();
+		TestNet net = TestNet.get();
+		float[] general = net.getParams();
 		OnlineLearner learner =
-			new OnlineLearner(null, shipped.getSizes(), general);
+			new OnlineLearner(null, net.getSizes(), general);
 		List<Supplier<Policy>> all = List.of(ScriptedPolicies.SprintCombo::new,
 			ScriptedPolicies.CritTrader::new, ScriptedPolicies.Aggressor::new,
 			ScriptedPolicies.Spammer::new, ScriptedPolicies.Counter::new);

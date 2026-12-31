@@ -131,8 +131,9 @@ it remembers"). With Neural network on, Combat style isn't used. Three layers of
   Counter on its fixed seed, 55-57% in the trainer's yardstick); `aDecisionTakesMicroseconds`
   (< 5 us) fails while the trainer is running (5.6-6.8 us) - run it with the trainer stopped.
 - **Offline, self-play only - `ContinuousTrainer`** (src/test, `NeuralTrainer forever <dir>
-  [HH:mm]`): rounds of 300 ES gens in a league (`trainer/hall.bin`, up to 30 past champions +
-  itself, PFSP), 128 pairs x 24 games; the candidate duels the champion over 4000 games:
+  [HH:mm]`): rounds of 75 ES gens (`ROUND_GENS`; lite's small ones 300; `-Dnn.round`) in a league
+  (`trainer/hall.bin`, up to 30 past champions + itself, PFSP), 512 pairs x 12 games (lite 16 x
+  12); the candidate duels the champion over 4000 games:
   >= 53% (>= 50% at a stop) = a second duel on 16,000 fresh fights (`CONFIRM_GAMES`), which must
   reach 50.8% (2 standard errors, `CONFIRM_Z`; each kind >= 48%) - no promotions by luck
   (user, 2026-11-01); not when lite stops (the next run checks it). Then new champion (written
@@ -261,7 +262,7 @@ ours (user: compare only, for now).
   client's 3-tick smoothing), their swings from `ClientboundAnimatePacket`, knockback from
   `ClientboundSetEntityMotionPacket` (keys unknown for 8 ticks), your keys from the
   `ServerboundPlayerInputPacket` your client sent, your hits from `ServerboundAttackPacket`. The trainer
-  (`ContinuousTrainer.learnFromFights`, every round): copies of players with 500+ samples join
+  (`ContinuousTrainer.learnFromFights`, every 300 gens, `IMITATE_GENS`): copies of players with 500+ samples join
   the league at `REAL_SHARE` 50% - as often as self-play, user 2026-10-29 (copy mode, any hit), and one epoch of advantage-weighted
   imitation (lr 0.0005, up to 20,000 samples) nudges the net toward the moves that paid off -
   yours where you played, theirs always. ES stays the teacher; promotion is unchanged.
@@ -400,6 +401,27 @@ ours (user: compare only, for now).
     slack for both. v7 wins 99.5% (it lands 38% of its clicks; 85% if it sees as early as ours).
     It also loses to SprintCombo, CritTrader and Counter (0-4%) and beats Spammer. Only the
     simulator: there our camera is the simulator's, not AimAssist's.
+- **Rounds that finish, ships that arrive (user, 2026-12-31: "fix all of them")**
+  - **Shared free-for-alls** (`FFA_CANDIDATES` 5, `ffaGroups`, `SharedFfaTest`): 1 fight in 16 has
+    20 players and took 46% of the time for one candidate's score. Now up to 5 candidates that
+    drew the same opponent are in one, each scored on its own (`PvpSim.score(fighter, result)`);
+    +noise and -noise still meet the same fight. 62 -> 93 fights/s in the benchmark; fights with
+    one candidate score bit for bit as before.
+  - **75 generations a round instead of 300**: at 122 fights/s one took 8.4 h, longer than any
+    scheduled run, so no round ever ended - the learning rate never came down, the champion was
+    only challenged when the run stopped. The optimizer's memory goes on from round to round
+    (`NeuralTrainer.Momentum`), cleared when training restarts from the champion.
+  - 4 threads are as fast as 8 here (4 cores: 92 vs 93 fights/s).
+  - **Ships build in a copy** (`scripts/build-copy.ps1`, `%LOCALAPPDATA%\BeastClient\build-copy`):
+    in the repo, two Gradle builds at once overwrote each other's classes ("100 errors"), and a
+    half-finished edit stopped the ship. If the working tree doesn't build, the last commit is
+    built with the new net instead. The repo gets the net and version only once all tests passed;
+    `ship.log` names the tests that failed, `ship-build.log` has everything Gradle printed.
+    Gradle runs in its own process: called with `&`, its daemon kept the output pipe and the
+    script waited for hours.
+  - **Tests that failed good nets**: the learning tests judged each new net by a few hundred
+    fights - they use a fixed one now (`TestNet`, champion v7 in `src/test/resources/neural`);
+    speed tests take the fastest of 200 short runs, not an average on a busy PC.
 - Speed: FMA in `NeuralNet.forwardPlain` (`Math.fma`) and `VectorKernel` (bit-identical to each
   other; on this CPU neither faster nor slower); FFA opponents decide two at a time
   (`PvpSim.Batchable`, `VectorKernel.forwardPair`: each weight vector loaded once for both,

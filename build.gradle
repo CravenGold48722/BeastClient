@@ -253,9 +253,13 @@ def prepareVexbot = tasks.register("prepareVexbot") {
 // 2026-10-16: "all visual settings ... absolute lowest to save ram", "sodium,
 // lithium, ferritecore, modernfix ... and all performance mods in my personal
 // mods folder"). The jars are copied (never moved or changed) from
-// -PperfModsDir, default the user's .minecraft/mods; -PnoPerfMods runs
-// without them. Not Dynamic FPS: it lowers the frame rate while the window
-// is in the background, and the test client runs at most one tick per frame.
+// -PperfModsDir, default the mods folder in scripts/game-folder.ps1 (where the
+// user plays); -PnoPerfMods runs without them. Not Dynamic FPS: it lowers the
+// frame rate while the window is in the background, and the test client runs
+// at most one tick per frame. Not Gnetum (draws the HUD over several frames),
+// Kenny's Hotbar Optimizer (switches slots its own way), AsyncParticles and
+// asynclogger (particles and log lines whenever they're ready), ServerCore
+// (its own rules for mobs): the tests measure just that.
 // Not lite-cpu: it throttles chunk rebuilds whatever its config says (log:"profile:
 // aggressive"), and screenshots raced block changes (in_game without the wall).
 // Not Moonrise: with it, closing the test world deadlocked Fabric's harness
@@ -264,22 +268,35 @@ def prepareVexbot = tasks.register("prepareVexbot") {
 // The options leave alone what features under test change or need to show:
 // vignette, view bobbing, hurt tilt, screen/FOV effects, gamma, FOV, GUI
 // scale (NoVignette, AntiWobble, NoHurtcam, Fullbright, the ClickGUI...).
-def perfModsDir = file(project.findProperty("perfModsDir")
-	?: "${System.getenv("APPDATA")}/.minecraft/mods")
+def playedModsDir = {
+	// $Minecraft = Join-Path $env:APPDATA "..." and $Mods = Join-Path $Minecraft "..."
+	def script = file("scripts/game-folder.ps1").text
+	def part = { String start ->
+		def m = script =~ /(?m)^\s*/ + java.util.regex.Pattern.quote(start) + /\s+"([^"]+)"/
+		return m.find() ? m.group(1).replace("\\", "/") : null
+	}
+	def game = part('$Minecraft = Join-Path $env:APPDATA')
+	def mods = part('$Mods = Join-Path $Minecraft')
+	return game && mods ? "${System.getenv("APPDATA")}/$game/$mods" : null
+}
+def perfModsPath = project.findProperty("perfModsDir") ?: playedModsDir()
+// null: written differently there, which only the in-game tests mind
+def perfModsDir = perfModsPath ? file(perfModsPath) : null
 def usePerfMods = !project.hasProperty("noPerfMods")
 def perfMods = [
 	// rendering
 	"sodium-fabric-", "sodium-extra-fabric-", "ImmediatelyFast-",
 	"entityculling-fabric-", "moreculling-fabric-", "cullleaves-fabric-",
-	"bzbe-fabric-", "particle_core-",
+	"particle_core-", "obe+",
 	// memory, loading
-	"ferritecore-", "modernfix-", "smoothjoin-",
+	"ferritecore-", "modernfix-", "papi-fabric-", "quick-pack-fabric-",
 	// game logic, the integrated server
-	"lithium-fabric-", "BzadOptimizations-", "debugify-",
+	"lithium-fabric-", "BadOptimizations-", "ScalableLux-", "vmp-fabric-",
+	"zfastnoise-", "debugify-",
 	// network, input
 	"krypton-", "Ixeris-", "fast-ip-ping-",
 	// what they need
-	"cloth-config-", "fzzy_config-", "fabric-language-kotlin-"]
+	"cloth-config-", "fzzy_config-", "fabric-language-kotlin-", "zconfig-"]
 def lowGraphics = """version:4790
 renderDistance:2
 simulationDistance:5
@@ -302,7 +319,7 @@ inactivityFpsLimit:"minimized"
 """
 def preparePerfMods = tasks.register("preparePerfMods") {
 	def runDir = layout.buildDirectory.dir("run/clientGameTest").get().asFile
-	inputs.property("dir", perfModsDir.path)
+	inputs.property("dir", perfModsDir?.path ?: "")
 	inputs.property("enabled", usePerfMods)
 	mustRunAfter "deleteGameTestRunDir"
 	doLast {
@@ -310,6 +327,14 @@ def preparePerfMods = tasks.register("preparePerfMods") {
 		new File(runDir, "options.txt").text = lowGraphics
 		if (!usePerfMods)
 			return
+		if (perfModsDir == null)
+			throw new GradleException("Can't read the mods folder from" +
+				" scripts/game-folder.ps1 (its \$Minecraft and \$Mods lines):" +
+				" pass -PperfModsDir=... or -PnoPerfMods")
+		// (its version on the title screen isn't in the screenshot template)
+		def config = new File(runDir, "config")
+		config.mkdirs()
+		new File(config, "modernfix-mixins.properties").text = "mixin.feature.branding=false\n"
 		def mods = new File(runDir, "mods")
 		mods.mkdirs()
 		def jars = (perfModsDir.listFiles() ?: []).findAll { f ->
@@ -396,6 +421,16 @@ spotless {
 test {
 	useJUnitPlatform()
 	jvmArgs("--add-modules", "jdk.incubator.vector")
+	// three test classes at a time (the slow ones mostly use one core each)
+	maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2) - 1)
+	// which test failed and why, with -q too: the automatic ships only
+	// logged "1 failed" (scripts/ship-net.ps1)
+	testLogging {
+		quiet {
+			events "failed"
+			exceptionFormat "short"
+		}
+	}
 }
 
 // the neural trainer's SIMD forward pass (VectorKernel, src/test only)

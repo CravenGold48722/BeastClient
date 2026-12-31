@@ -889,12 +889,18 @@ public final class PvpSim
 		}
 		SIMULATED_TICKS.add((long)tick * fighters.length / 2);
 		if(fighters.length > 2)
-			return !a.alive() ? -1 : aliveCount() == 1 ? 1 : 0;
+			return ffaResult(a);
 		if(a.health <= 0 && b.health > 0)
 			return -1;
 		if(b.health <= 0 && a.health > 0)
 			return 1;
 		return 0;
+	}
+	
+	/** A fighter's free-for-all: 1 = the last one standing, -1 = dead. */
+	public int ffaResult(SimFighter f)
+	{
+		return !f.alive() ? -1 : aliveCount() == 1 ? 1 : 0;
 	}
 	
 	/**
@@ -919,11 +925,17 @@ public final class PvpSim
 	 */
 	public double score(int result)
 	{
+		return score(a, result);
+	}
+	
+	/** The same for any fighter of a free-for-all (or A in a duel). */
+	public double score(SimFighter f, int result)
+	{
 		// the user's candy (docs/TRAINING.MD), squashed like AimAssist's in
 		// real fights: a sprint streak doubles every hit, and unsquashed one
 		// long streak against a weak player outweighed everything else (the
 		// trainer learned to farm those and lost to everyone else)
-		double score = Candy.squash(a.candy.total());
+		double score = Candy.squash(f.candy.total());
 		// and the fight itself: the candy rewards how it's fought, this
 		// what the champion duel asks for
 		score += WIN_SCORE * result;
@@ -936,13 +948,13 @@ public final class PvpSim
 		// only for pearls that served the fight: running off to pearl back
 		// in farmed it and lost to everyone (2026-10-26, SprintCombo 89% ->
 		// 27% in two rounds) - in counts in a win, out in a fight not lost
-		int pearls = (result > 0 ? a.goodPearlsIn : 0)
-			+ (result >= 0 ? a.goodPearlsOut : 0);
+		int pearls = (result > 0 ? f.goodPearlsIn : 0)
+			+ (result >= 0 ? f.goodPearlsOut : 0);
 		score += PEARL_BONUS * Math.min(pearls, PEARL_BONUS_MAX);
 		// a gentle pull toward strafing and a cost for flapping keys
-		double share = a.strafeTicks / (double)Math.max(1, a.rangeTicks);
+		double share = f.strafeTicks / (double)Math.max(1, f.rangeTicks);
 		score += 10 * STRAFE_BONUS * (1 - 2 * Math.abs(share - STRAFE_SHARE));
-		score -= 10 * FLAP_COST * a.keyChanges;
+		score -= 10 * FLAP_COST * f.keyChanges;
 		return score;
 	}
 	

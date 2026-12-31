@@ -40,8 +40,9 @@ import java.util.Random;
  * with ({@code .minecraft/wurst/neural/aimassist_learned.bin}, which the
  * in-game learner writes too) - and trains it against nothing but itself:
  * its current self and a league of its earlier versions (kept between runs
- * in {@code trainer/hall.bin}). Every round (~300 generations, about a
- * minute) the round's best net plays the champion in 4,000 fresh fights; it
+ * in {@code trainer/hall.bin}). Every round ({@link #ROUND_GENS}
+ * generations) the round's best net plays the champion in 4,000 fresh fights;
+ * it
  * becomes the new champion, and what the game plays with, only if it wins
  * 53%+ of them.
  *
@@ -62,7 +63,18 @@ import java.util.Random;
  */
 final class ContinuousTrainer
 {
-	static final int ROUND_GENS = Integer.getInteger("nn.round", 300);
+	/**
+	 * Generations a round, with full training's big ones (512 pairs) and with
+	 * lite's small ones. 300 of the big ones took 8 hours, longer than any
+	 * scheduled run: no round ever finished, so the learning rate never came
+	 * down and the champion was only challenged when the run ended
+	 * (2026-12-31).
+	 */
+	static final int ROUND_GENS = 75, ROUND_GENS_LITE = 300;
+	/** Pairs from which a generation counts as big. */
+	static final int BIG_PAIRS = 256;
+	/** Generations between two nudges toward the recorded real fights. */
+	static final int IMITATE_GENS = 300;
 	static final int DUEL_GAMES = 4000;
 	static final double PROMOTE = 0.53;
 	/** On stoptrain: at least as good as the champion is installed. */
@@ -230,15 +242,25 @@ final class ContinuousTrainer
 		long fights = 0, t0 = System.nanoTime();
 		long ticks0 = PvpSim.SIMULATED_TICKS.sum();
 		boolean beaten = false;
+		int roundGens = Integer.getInteger("nn.round",
+			NeuralTrainer.PAIRS >= BIG_PAIRS ? ROUND_GENS : ROUND_GENS_LITE);
+		int sinceImitation = IMITATE_GENS;
+		NeuralTrainer.Momentum momentum = new NeuralTrainer.Momentum();
 		for(int round = 1; !NeuralTrainer.STOP.getAsBoolean(); round++)
 		{
 			NeuralTrainer.SCRIPTED = guided;
 			NeuralTrainer.REFERENCE = champ.params;
 			NeuralTrainer.REFERENCE_NAME = "Champion v" + champ.version;
 			NeuralTrainer.SEED = baseSeed + round * 0x9E3779B97F4A7C15L;
-			NeuralTrainer.Result r = NeuralTrainer.evolve(sizes,
-				learnFromFights(folder, sizes, theta, NeuralTrainer.SEED),
-				ROUND_GENS, false, hall);
+			if(sinceImitation >= IMITATE_GENS)
+			{
+				theta =
+					learnFromFights(folder, sizes, theta, NeuralTrainer.SEED);
+				sinceImitation = 0;
+			}
+			NeuralTrainer.Result r = NeuralTrainer.evolve(sizes, theta,
+				roundGens, false, hall, momentum);
+			sinceImitation += NeuralTrainer.GENS_RUN;
 			fights += (long)NeuralTrainer.GENS_RUN * NeuralTrainer.PAIRS * 2
 				* NeuralTrainer.GAMES_PER_EVAL;
 			float[] cand = r.params();
@@ -289,6 +311,7 @@ final class ContinuousTrainer
 					+ " scripted fighters");
 				guided = true;
 				theta = champ.params.clone();
+				momentum.clear();
 			}else
 			{
 				guided = false;
@@ -321,6 +344,7 @@ final class ContinuousTrainer
 							champ.params, null, 400, 0x7A2DL);
 						champYard = NeuralTrainer.mean(champRates);
 						theta = champ.params.clone();
+						momentum.clear();
 						continue;
 					}
 					int version = Math.max(champ.version,
@@ -334,6 +358,8 @@ final class ContinuousTrainer
 					beaten = Boolean.getBoolean("nn.untilBeaten");
 				}
 				theta = vsChamp >= KEEP ? cand.clone() : champ.params.clone();
+				if(vsChamp < KEEP)
+					momentum.clear();
 			}
 			writeHall(dir.resolve("hall.bin"), hall, sizes);
 			NeuralTrainer.save(theta, sizes, checkpoint);

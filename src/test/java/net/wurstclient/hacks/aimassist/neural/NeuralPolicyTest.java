@@ -28,12 +28,14 @@ public class NeuralPolicyTest
 		int[] sizes = policy.getSizes();
 		float[] params = netParams();
 		double[] rates =
-			NeuralTrainer.benchmarkRates(sizes, params, null, 400, 4242);
+			NeuralTrainer.benchmarkRates(sizes, params, null, 1600, 4242);
 		System.out.println("Shipped net " + java.util.Arrays.toString(sizes)
 			+ " vs scripted: " + NeuralTrainer.fmt(rates));
 		// about even with each at worst: Counter, the hardest, is 50-57% for
 		// the self-play champions (49.75% for v1 once PvpSim restocks), and
-		// 400 fights are +-2.5% - 47% is the trainer's own keep line
+		// 1600 fights are +-1.25% (400 were +-2.5%: a net that wins half its
+		// fights failed one time in eight) - 47% is the trainer's own keep
+		// line
 		for(int i = 0; i < rates.length; i++)
 			assertTrue(rates[i] >= 0.47, "lost to " + ScriptedPolicies.NAMES[i]
 				+ ": " + NeuralTrainer.fmt(rates));

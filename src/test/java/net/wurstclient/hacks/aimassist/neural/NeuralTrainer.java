@@ -65,6 +65,15 @@ public final class NeuralTrainer
 	static final double FFA_RATE =
 		Double.parseDouble(System.getProperty("nn.ffa", "0.0625"));
 	static final int FFA_PLAYERS = 20;
+	/**
+	 * Candidates with the same opponent share a free-for-all: this many of
+	 * them against copies of it, each scored on its own. With one candidate
+	 * in each, the free-for-alls - one fight in 16 - took 46% of the training
+	 * time for that one score (2026-12-31). {@code -Dnn.ffaCandidates=1} =
+	 * that.
+	 */
+	static final int FFA_CANDIDATES =
+		Math.clamp(Integer.getInteger("nn.ffaCandidates", 5), 1, 10);
 	
 	/**
 	 * Now and then a "wild" opponent: the net itself with noise as big as
@@ -307,12 +316,22 @@ public final class NeuralTrainer
 			{
 				final long seed = t * 1_000_000L;
 				jobs.add(POOL.submit(() -> {
-					long g = seed;
-					while(System.nanoTime() < end)
-					{
-						fitness(fs, fp, opp, g++, 0);
-						fights.incrementAndGet();
-					}
+					// (free-for-alls as in evolve: one for every
+					// FFA_CANDIDATES that would come up, worth as many)
+					float[][] shared = new float[FFA_CANDIDATES][];
+					for(int c = 0; c < shared.length; c++)
+						shared[c] = fp.clone();
+					int ffas = 0;
+					for(long g = seed; System.nanoTime() < end; g++)
+						if(!isFfa(g))
+						{
+							fitness(fs, fp, opp, g, 0);
+							fights.incrementAndGet();
+						}else if(ffas++ % shared.length == 0)
+						{
+							fitness(fs, shared, opp, g, 0);
+							fights.addAndGet(shared.length);
+						}
 				}));
 			}
 			for(Future<?> f : jobs)
@@ -523,14 +542,20 @@ public final class NeuralTrainer
 		float sink = 0;
 		for(int i = 0; i < 200_000; i++)
 			sink += net.forward(in)[0];
-		long t = System.nanoTime();
-		int runs = 2_000_000;
-		for(int i = 0; i < runs; i++)
+		// the fastest of 200 short runs: what else the PC does meanwhile only
+		// ever makes one slower
+		double ns = Double.POSITIVE_INFINITY;
+		for(int run = 0; run < 200; run++)
 		{
-			in[i & 15] += 1e-7F;
-			sink += net.forward(in)[0];
+			long t = System.nanoTime();
+			int reps = 5000;
+			for(int i = 0; i < reps; i++)
+			{
+				in[i & 15] += 1e-7F;
+				sink += net.forward(in)[0];
+			}
+			ns = Math.min(ns, (System.nanoTime() - t) / (double)reps);
 		}
-		double ns = (System.nanoTime() - t) / (double)runs;
 		if(sink == 42)
 			System.out.print("");
 		return ns;
@@ -795,10 +820,93 @@ public final class NeuralTrainer
 	static Result evolve(int[] sizes, float[] init, int gens, boolean verbose,
 		List<float[]> hall) throws Exception
 	{
+		return evolve(sizes, init, gens, verbose, hall, new Momentum());
+	}
+	
+	/**
+	 * What the optimizer remembers of the steps so far (Adam's averages, the
+	 * directions of Guided ES), so the next round goes on where the last one
+	 * ended instead of finding its pace again.
+	 */
+	static final class Momentum
+	{
+		private float[] m, v;
+		private int steps;
+		private float[][] past = new float[GUIDE_K][];
+		private int pastCount;
+		
+		/** Forgotten: the next round starts from another net. */
+		void clear()
+		{
+			m = v = null;
+			steps = pastCount = 0;
+			past = new float[GUIDE_K][];
+		}
+	}
+	
+	/** The seed of a generation's fight: the same for +noise and -noise. */
+	private static long fightSeed(long genSeed, int pair, int game)
+	{
+		return genSeed * 31 + pair * 1009L + game;
+	}
+	
+	/** The net plus or minus a pair's noise. */
+	private static float[] candidate(float[] theta, long genSeed, int pair,
+		int sign, float[][] basis)
+	{
+		float[] cand = theta.clone();
+		float[] eps = noise(genSeed, pair, cand.length, basis);
+		for(int j = 0; j < cand.length; j++)
+			cand[j] += sign * SIGMA * eps[j];
+		return cand;
+	}
+	
+	/**
+	 * A generation's free-for-alls as {pair, game}, those with the same
+	 * opponent together, at most {@link #FFA_CANDIDATES} in each.
+	 */
+	static List<List<int[]>> ffaGroups(Spec[][] opps, long genSeed)
+	{
+		List<List<int[]>> groups = new ArrayList<>();
+		// (a net is the same opponent if it's the same array)
+		java.util.Map<Object, List<int[]>> open = new java.util.HashMap<>();
+		for(int pair = 0; pair < opps.length; pair++)
+			for(int g = 0; g < opps[pair].length; g++)
+			{
+				if(!isFfa(fightSeed(genSeed, pair, g)))
+					continue;
+				Spec o = opps[pair][g];
+				Object who = o.isNet() ? o.params()
+					: (Object)(o.scripted() * 2 + (o.styled() ? 1 : 0));
+				List<int[]> group = open.get(who);
+				if(group == null || group.size() >= FFA_CANDIDATES)
+				{
+					group = new ArrayList<>();
+					open.put(who, group);
+					groups.add(group);
+				}
+				group.add(new int[]{pair, g});
+			}
+		return groups;
+	}
+	
+	/**
+	 * @param momentum
+	 *            the optimizer's memory, carried on and updated
+	 */
+	static Result evolve(int[] sizes, float[] init, int gens, boolean verbose,
+		List<float[]> hall, Momentum momentum) throws Exception
+	{
 		int n = init.length;
 		int k = SCRIPTED ? ScriptedPolicies.ALL.length : 0;
 		float[] theta = init.clone();
-		float[] m = new float[n], v = new float[n];
+		if(momentum.m == null || momentum.m.length != n)
+		{
+			momentum.clear();
+			momentum.m = new float[n];
+			momentum.v = new float[n];
+		}
+		float[] m = momentum.m, v = momentum.v;
 		
 		// the league: scripted players first, then earlier versions of itself
 		// (the first one stays in for good)
@@ -823,8 +931,7 @@ public final class NeuralTrainer
 		WILDS = WILDS_WON = 0;
 		GENS_RUN = 0;
 		// Guided ES: the directions the last generations' steps went
-		float[][] past = new float[GUIDE_K][];
-		int pastCount = 0;
+		float[][] past = momentum.past;
 		
 		for(int gen = 1; gen <= gens; gen++)
 		{
@@ -838,7 +945,7 @@ public final class NeuralTrainer
 			GENS_RUN++;
 			long genSeed = rnd.nextLong();
 			final float[][] basis =
-				orthonormal(past, Math.min(pastCount, GUIDE_K), n);
+				orthonormal(past, Math.min(momentum.pastCount, GUIDE_K), n);
 			double prior = PRIOR * Math.max(0, 1 - gen / (0.25 * gens));
 			
 			// Prioritized fictitious self-play (AlphaStar): opponents it
@@ -932,6 +1039,24 @@ public final class NeuralTrainer
 				}
 			
 			BRUTE = theta.clone();
+			// the free-for-alls, shared by candidates with the same opponent
+			// (first: they take the longest)
+			List<List<int[]>> ffas = ffaGroups(opps, genSeed);
+			List<Future<double[]>> ffaJobs = new ArrayList<>(ffas.size() * 2);
+			for(List<int[]> group : ffas)
+				for(int sign = 1; sign >= -1; sign -= 2)
+				{
+					final int sg = sign;
+					ffaJobs.add(POOL.submit(() -> {
+						float[][] cands = new float[group.size()][];
+						for(int c = 0; c < cands.length; c++)
+							cands[c] = candidate(theta, genSeed,
+								group.get(c)[0], sg, basis);
+						int[] first = group.get(0);
+						return fitness(sizes, cands, opps[first[0]][first[1]],
+							fightSeed(genSeed, first[0], first[1]), prior);
+					}));
+				}
 			// jobs of a few fights each: with one job per candidate (24
 			// fights) most threads waited for the last few at the end of a
 			// generation (2026-10-30) - same fights, same order of adding up
@@ -944,28 +1069,38 @@ public final class NeuralTrainer
 						final int pair = i, sg = sign, from = c * CHUNK_GAMES,
 							to = Math.min(GAMES_PER_EVAL, from + CHUNK_GAMES);
 						jobs.add(POOL.submit(() -> {
-							float[] cand = theta.clone();
-							float[] eps = noise(genSeed, pair, n, basis);
-							for(int j = 0; j < n; j++)
-								cand[j] += sg * SIGMA * eps[j];
+							float[] cand =
+								candidate(theta, genSeed, pair, sg, basis);
 							double[] part = new double[to - from];
 							for(int g = from; g < to; g++)
-								part[g - from] =
-									fitness(sizes, cand, opps[pair][g],
-										genSeed * 31 + pair * 1009L + g, prior);
+							{
+								long seed = fightSeed(genSeed, pair, g);
+								if(!isFfa(seed))
+									part[g - from] = fitness(sizes, cand,
+										opps[pair][g], seed, prior);
+							}
 							return part;
 						}));
 					}
-			double[] fit = new double[PAIRS * 2];
-			for(int i = 0; i < fit.length; i++)
-			{
-				double[] scores = new double[GAMES_PER_EVAL];
+			double[][] all = new double[PAIRS * 2][GAMES_PER_EVAL];
+			for(int i = 0; i < all.length; i++)
 				for(int c = 0; c < chunks; c++)
 				{
 					double[] part = jobs.get(i * chunks + c).get();
-					System.arraycopy(part, 0, scores, c * CHUNK_GAMES,
+					System.arraycopy(part, 0, all[i], c * CHUNK_GAMES,
 						part.length);
 				}
+			for(int j = 0; j < ffaJobs.size(); j++)
+			{
+				List<int[]> group = ffas.get(j / 2);
+				double[] part = ffaJobs.get(j).get();
+				for(int c = 0; c < part.length; c++)
+					all[group.get(c)[0] * 2 + j % 2][group.get(c)[1]] = part[c];
+			}
+			double[] fit = new double[PAIRS * 2];
+			for(int i = 0; i < fit.length; i++)
+			{
+				double[] scores = all[i];
 				for(int g = 0; g < GAMES_PER_EVAL; g++)
 				{
 					fit[i] += scores[g] / GAMES_PER_EVAL;
@@ -1014,7 +1149,9 @@ public final class NeuralTrainer
 				for(int j = 0; j < n; j++)
 					grad[j] += (float)(w * eps[j]);
 			}
-			past[pastCount++ % GUIDE_K] = grad.clone();
+			if(GUIDE_K > 0)
+				past[momentum.pastCount++ % GUIDE_K] = grad.clone();
+			int steps = ++momentum.steps;
 			// Adam (ascent) with weight decay; the step shrinks toward the
 			// end (cosine) so it settles instead of jittering
 			float lr = (float)(LEARNING_RATE
@@ -1025,8 +1162,8 @@ public final class NeuralTrainer
 					grad[j] / (2 * PAIRS * SIGMA) - WEIGHT_DECAY * theta[j];
 				m[j] = 0.9F * m[j] + 0.1F * g;
 				v[j] = 0.999F * v[j] + 0.001F * g * g;
-				float mh = m[j] / (1 - (float)Math.pow(0.9, gen));
-				float vh = v[j] / (1 - (float)Math.pow(0.999, gen));
+				float mh = m[j] / (1 - (float)Math.pow(0.9, steps));
+				float vh = v[j] / (1 - (float)Math.pow(0.999, steps));
 				theta[j] += lr * mh / ((float)Math.sqrt(vh) + 1e-8F);
 			}
 			
@@ -1197,44 +1334,88 @@ public final class NeuralTrainer
 	static double fitness(int[] sizes, float[] cand, Spec opp, long seed,
 		double prior)
 	{
-		NetPolicy mine = NetPolicy.take(sizes, cand);
-		Shadowed shadowed = prior > 0 ? new Shadowed(mine) : null;
+		return fitness(sizes, new float[][]{cand}, opp, seed, prior)[0];
+	}
+	
+	/**
+	 * One fight's worth to each of the candidates: one in a duel, up to
+	 * {@link #FFA_CANDIDATES} in a free-for-all, spread around its ring.
+	 */
+	static double[] fitness(int[] sizes, float[][] cands, Spec opp, long seed,
+		double prior)
+	{
+		int count = cands.length;
 		Policy[] players = new Policy[isFfa(seed) ? FFA_PLAYERS : 2];
-		RuleShadow rules = new RuleShadow(shadowed != null ? shadowed : mine);
-		players[0] = rules;
+		NetPolicy[] mine = new NetPolicy[count];
+		Shadowed[] shadowed = new Shadowed[count];
+		RuleShadow[] rules = new RuleShadow[count];
+		int[] slot = new int[count];
+		for(int c = 0; c < count; c++)
+		{
+			mine[c] = NetPolicy.take(sizes, cands[c]);
+			if(prior > 0)
+				shadowed[c] = new Shadowed(mine[c]);
+			rules[c] = new RuleShadow(prior > 0 ? shadowed[c] : mine[c]);
+			slot[c] = c * players.length / count;
+			players[slot[c]] = rules[c];
+		}
 		// now and then one of them is far stronger (PvpSim.makeBrute): fights
 		// it should rather run from (pearl out, eat, come back); it plays
 		// as well as the candidate itself (user, 2026-10-26)
 		SplittableRandom r = new SplittableRandom(seed ^ 0x5EEDL);
+		// (which one of the others)
 		int brute = r.nextDouble() < NETHERITE_SHARE
-			? 1 + r.nextInt(players.length - 1) : -1;
-		for(int i = 1; i < players.length; i++)
-			players[i] =
-				i == brute ? NetPolicy.take(sizes, BRUTE != null ? BRUTE : cand)
-					: opp.create();
+			? r.nextInt(players.length - count) : -1;
+		boolean[] isMine = new boolean[players.length];
+		boolean[] isBrute = new boolean[players.length];
+		for(int i = 0, other = 0; i < players.length; i++)
+		{
+			if(players[i] != null)
+			{
+				isMine[i] = true;
+				continue;
+			}
+			isBrute[i] = other++ == brute;
+			players[i] = isBrute[i]
+				? NetPolicy.take(sizes, BRUTE != null ? BRUTE : cands[0])
+				: opp.create();
+		}
 		PvpSim sim = new PvpSim(seed, players, MAX_TICKS);
-		sim.a.onlyGoodHits = true;
-		for(int i = 1; i < players.length; i++)
+		for(int i = 0; i < players.length; i++)
 			sim.fighters[i].onlyGoodHits =
-				i == brute || opp.isNet() && !opp.copy();
+				isMine[i] || isBrute[i] || opp.isNet() && !opp.copy();
 		// an arena: flat a third of the time, else hills, walls, pits
 		sim.useTerrain(Terrain.random(new SplittableRandom(seed ^ 0x7E44L)));
-		if(brute > 0)
-			sim.makeBrute(sim.fighters[brute]);
+		for(int i = 0; i < players.length; i++)
+			if(isBrute[i])
+				sim.makeBrute(sim.fighters[i]);
+			else if(isMine[i] && i != 0)
+				// (the sim draws gear for the first two only)
+				sim.a.gear().applyTo(sim.fighters[i]);
 		int result = sim.run();
-		double score = sim.score(result);
-		// the nets back to this thread's idle ones, for its next fight
-		NetPolicy.give(mine);
-		for(int i = 1; i < players.length; i++)
-			if(players[i] instanceof NetPolicy np)
+		
+		double[] scores = new double[count];
+		for(int c = 0; c < count; c++)
+		{
+			SimFighter f = sim.fighters[slot[c]];
+			int won = players.length > 2 ? sim.ffaResult(f) : result;
+			scores[c] = sim.score(f, won);
+			if(prior > 0 && shadowed[c].total > 0)
+				scores[c] +=
+					prior * shadowed[c].agree / (double)shadowed[c].total;
+			// only in a win: up to 6.5 points a fight with most fights drawn,
+			// raising the shield and throwing pearls whenever the rule said
+			// so outweighed winning and it slid from 84% to 27% against
+			// SprintCombo (2026-10-26)
+			if(won > 0)
+				scores[c] += rules[c].bonus();
+			// the nets back to this thread's idle ones, for its next fight
+			NetPolicy.give(mine[c]);
+		}
+		for(Policy p : players)
+			if(p instanceof NetPolicy np)
 				NetPolicy.give(np);
-		if(shadowed != null && shadowed.total > 0)
-			score += prior * shadowed.agree / (double)shadowed.total;
-		// only in a win: up to 6.5 points a fight with most fights drawn,
-		// raising the shield and throwing pearls whenever the rule said so
-		// outweighed winning and it slid from 84% to 27% against
-		// SprintCombo (2026-10-26)
-		return score + (result > 0 ? rules.bonus() : 0);
+		return scores;
 	}
 	
 	/**

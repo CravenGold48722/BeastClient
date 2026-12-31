@@ -273,14 +273,15 @@ The slider's lowest value is "auto" (drawn in blue, `SliderSetting.withSpecialVa
 is worked out every frame: calm (4.5 x the degrees left, 160-500°/s), up to 1.6 times that to be on
 the target when you come into reach or it lands, and as fast as needed (at most 1200°/s) to be on it
 0.15 s before **you** land.
-- With more than 0.8 s left it hesitates like the fixed speed does when a target reverses; with less
-  it doesn't (`AimYield.setMayHesitate`) and reacts faster (`HumanAim.hurryReaction`).
+- With more than 0.8 s left it hesitates when a target reverses; with less it doesn't
+  (`AimYield.setMayHesitate`) and reacts faster (`HumanAim.hurryReaction`). **So does a speed set by
+  hand** (user, 2026-12-31): that one hesitated until the hit.
 - **Half a tick of lead** (at most 0.15 blocks): `HitCheck` wants the rotation sent last tick on the
   hitbox as well as this one, and a sprinting target next to you moves 10° in between.
 - `AutoAimSpeedTest`: on target before the ground from 10+ blocks up, up to 90° off, 100% of the
-  time (a fixed 635°/s: 60-67% on strafing targets, because it hesitates); 170° off 83-90%.
+  time, a fixed 635°/s 98-100% (60-67% on strafing targets while it hesitated); 170° off 83-90%.
 - **Gametest `-parts autoaim`:** real drops from 10-30 up, 90-170° off, two of them onto a target
-  that lands first and sprints off. The test client draws one frame per tick, so the aim there is up
+  that lands first and sprints off, four onto one that strafes (auto and 635°/s). The test client draws one frame per tick, so the aim there is up
   to a tick behind - harder than in a real game.
 
 ## Dash chain and spear-mace chain (`maceassist/DashChain`, Corzen01 #17 and #8, both off by default)

@@ -111,7 +111,7 @@ you which files are fork-custom**. Don't try; judge from content.
 |---|---|
 | Minecraft | `26.1.2` (`gradle.properties`, `WurstClient.MC_VERSION`) |
 | Mappings | **Mojang official (mojmap)** — `Minecraft`, `LocalPlayer`, `ItemStack.is()`, `Mth`, `AABB`. Not Yarn. |
-| Loader | Fabric, loader `0.19.5`, Fabric API `0.155.3+26.1.2`, Loom `1.18-SNAPSHOT`, Gradle `9.8.1` (Loom 1.18 needs 9.7+; it made run configs' `vmArgs`/`programArgs` read-only - use `vmArg(...)`/`programArg(...)`) |
+| Loader | Fabric, loader `0.20.1`, Fabric API `0.155.3+26.1.2`, Loom `1.18-SNAPSHOT`, Gradle `9.8.1` (Loom 1.18 needs 9.7+; it made run configs' `vmArgs`/`programArgs` read-only - use `vmArg(...)`/`programArg(...)`) |
 | Java | **25** (source, target, and mixin `compatibilityLevel`) |
 | Version string | `WurstClient.VERSION` is read from the mod metadata (`mod_version` in `gradle.properties`, minus the `-MC…` suffix); jar `Beast-Client` |
 | Mod id / name | `wurst` / "Beast Client" (`src/main/resources/fabric.mod.json`) |

@@ -28,7 +28,7 @@ gametest grim -features blink,criticals   only those features' tests (names cont
 gametest aimassistcombo -parts fight,rematch   only those parts of a test
 gametest aimassistcombo -record   save fight screenshots for videos (slower)
 gametest mace -noanticheat don't build the anticheat servers (tests that join none)
-gametest -noperfmods       without the performance mods from .minecraft\mods
+gametest -noperfmods       without the performance mods you play with (OneClient's)
                            (screenshot templates are recorded with them)
 gametest -mods             with Sodium etc. installed
 gametest -update           re-record the screenshot templates (check git diff!)
@@ -134,7 +134,20 @@ $watchdog = Start-Job -ArgumentList (Join-Path $root "$runDir\logs\latest.log"),
 			continue
 		}
 		$last = (Get-Item $gameLog).LastWriteTime
-		if($last -lt $startedAt -or ((Get-Date) - $last).TotalMinutes -lt 4)
+		if($last -lt $startedAt)
+		{
+			continue
+		}
+		# mods that don't fit: Fabric shows a window and waits for a click
+		$misfits = Select-String -Path $gameLog -Pattern "^\s*- Mod '.+ requires|^\s*- Replace mod|^\s*- Install " |
+			ForEach-Object { $_.Line.Trim() }
+		if($misfits -and (Select-String -Path $gameLog -Pattern "Incompatible mods found!" -Quiet))
+		{
+			(@("Fabric didn't start the game, the mods don't fit:") + $misfits) | Out-File $hangMarker -Encoding utf8
+			Stop-Process -Id $game.ProcessId -Force
+			return
+		}
+		if(((Get-Date) - $last).TotalMinutes -lt 4)
 		{
 			continue
 		}
@@ -207,7 +220,9 @@ Remove-Job $watchdog -Force -ErrorAction SilentlyContinue
 if(Test-Path $hangMarker)
 {
 	$script:complete = $false
-	$script:errors.Insert(0, "The game hung (no output for 4 minutes) and was stopped - thread dump in build\gametest-hang.txt")
+	$why = @(Get-Content $hangMarker)
+	if($why[0] -match "the mods don't fit") { $script:errors.Insert(0, $why -join " ") }
+	else { $script:errors.Insert(0, "The game hung (no output for 4 minutes) and was stopped - thread dump in build\gametest-hang.txt") }
 }
 
 $time = (Get-Date) - $start

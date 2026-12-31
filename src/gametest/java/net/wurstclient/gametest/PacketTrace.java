@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 
 /**
@@ -41,6 +42,25 @@ public enum PacketTrace
 	private static final long IN = 0;
 	private static final long TICK_END = 1;
 	
+	/** How long before each client tick the server's ping came, in ms. */
+	private static final ConcurrentLinkedQueue<Double> PING_LEADS =
+		new ConcurrentLinkedQueue<>();
+	/** The first ping since the last client tick (only the netty thread). */
+	private static long firstPing;
+	
+	/**
+	 * How long before the client's tick the server's ping came since the last
+	 * call: the median in ms, or -1 if there were too few pings.
+	 */
+	public static double takePingLead()
+	{
+		List<Double> leads = new ArrayList<>();
+		for(Double d; (d = PING_LEADS.poll()) != null;)
+			leads.add(d);
+		leads.sort(null);
+		return leads.size() < 10 ? -1 : leads.get(leads.size() / 2);
+	}
+	
 	public static void start()
 	{
 		EVENTS.clear();
@@ -64,7 +84,12 @@ public enum PacketTrace
 		long now = System.nanoTime();
 		SENT.add(new Sent(now, packet));
 		if(packet instanceof ServerboundClientTickEndPacket)
+		{
 			EVENTS.add(new long[]{now, TICK_END});
+			if(firstPing != 0)
+				PING_LEADS.add((now - firstPing) / 1e6);
+			firstPing = 0;
+		}
 	}
 	
 	/** The packets sent since the last call, oldest first. */
@@ -78,8 +103,13 @@ public enum PacketTrace
 	
 	public static void received(Object packet)
 	{
-		if(recording)
-			EVENTS.add(new long[]{System.nanoTime(), IN});
+		if(!recording)
+			return;
+		
+		long now = System.nanoTime();
+		EVENTS.add(new long[]{now, IN});
+		if(packet instanceof ClientboundPingPacket && firstPing == 0)
+			firstPing = now;
 	}
 	
 	/** The numbers since the last call. */

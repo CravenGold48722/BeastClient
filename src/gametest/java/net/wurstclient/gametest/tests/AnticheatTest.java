@@ -43,6 +43,7 @@ import net.wurstclient.WurstClient;
 import net.wurstclient.gametest.AnticheatServer;
 import net.wurstclient.gametest.PacketTrace;
 import net.wurstclient.gametest.WurstTest;
+import net.wurstclient.gametest.mixin.DeltaTrackerTimerAccessor;
 import net.wurstclient.settings.CheckboxSetting;
 
 /**
@@ -501,9 +502,11 @@ public final class AnticheatTest
 		int fastest = 0;
 		context.waitTicks(40);
 		int clean = 0;
+		PacketTrace.takePingLead();
 		for(int window = 0; window < 15; window++)
 		{
 			context.waitTicks(40);
+			boolean aligned = alignTicks();
 			List<String> flags = server.takeFlags();
 			PacketTrace.Stats s = PacketTrace.takeStats();
 			joinFlags.addAll(flags);
@@ -512,8 +515,8 @@ public final class AnticheatTest
 			fastest = Math.max(fastest, s.fastestSecond());
 			// two clean windows in a row: Grim's timer flags trail a long
 			// stall by a second or more
-			clean =
-				flags.isEmpty() && s.serverSilenceMs() < 300 ? clean + 1 : 0;
+			clean = aligned && flags.isEmpty() && s.serverSilenceMs() < 300
+				? clean + 1 : 0;
 			if(clean >= 2)
 				break;
 		}
@@ -522,6 +525,48 @@ public final class AnticheatTest
 		logger.info("Joined the {} server at {}", server.getName(), home);
 		record("join", null, joinFlags,
 			new PacketTrace.Stats(silence, tickGap, fastest));
+	}
+	
+	/**
+	 * Moves the client's ticks so that Grim's ping comes right after one.
+	 *
+	 * <p>
+	 * Grim's timer counts from its last ping before the client's tick, and at
+	 * max settings it allows 0 ms on top. So the time from the ping to the
+	 * tick is all the client may be early by, and with a ping shortly before
+	 * the tick, normal jitter (ticks land on frames) flags plain walking.
+	 * Client and server both tick every 50 ms, so whichever it is stays that
+	 * way for the whole run, rejoins too: 45 ms in a clean run, 24 ms in one
+	 * that kept flagging (2026-12-31).
+	 *
+	 * @return whether it already was like that
+	 */
+	private boolean alignTicks()
+	{
+		double lead = PacketTrace.takePingLead();
+		if(!server.isGrim())
+			return true;
+		if(lead < 0)
+			return false;
+		if(lead >= 34 && lead <= 46)
+		{
+			logger.info("Grim's ping comes {} ms before the client's ticks",
+				Math.round(lead));
+			return true;
+		}
+		
+		// only ever later: earlier is what the timer flags
+		long later = Math.round((40 - lead + 50) % 50);
+		context.runOnClient(mc -> {
+			DeltaTrackerTimerAccessor timer =
+				(DeltaTrackerTimerAccessor)mc.getDeltaTracker();
+			timer.setLastMs(timer.getLastMs() + later);
+		});
+		logger.info("Grim's ping came {} ms before the client's ticks: they're"
+			+ " {} ms later now", Math.round(lead), later);
+		context.waitTicks(2);
+		PacketTrace.takePingLead();
+		return false;
 	}
 	
 	private void connect()
@@ -566,8 +611,10 @@ public final class AnticheatTest
 		context.waitFor(mc -> mc.level == null, 20 * 30);
 		context.runOnClient(mc -> mc.setScreen(new TitleScreen()));
 		connect();
+		PacketTrace.takePingLead();
 		// the server and the anticheat need a moment with a new player
 		context.waitTicks(20);
+		alignTicks();
 		server.command(
 			"effect give " + BOT + " minecraft:resistance infinite 4 true");
 		server.command(

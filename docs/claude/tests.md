@@ -44,9 +44,10 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
   (closing the test world deadlocked the harness on the first run). `-PnoPerfMods` /
   `gametest -noperfmods` runs without them; the screenshot templates are recorded with them.
   These mods decide `loader_version` too: Sodium Extra 0.9.6 needs Fabric Loader 0.20.1, and with
-  0.19.5 the game waited behind Fabric's "Incompatible mods" window (`gametest.ps1` stops it and
-  names the mod now). ModernFix's line on the title screen is off (`mixin.feature.branding`): it
-  has the version in it and isn't in the template.
+  0.19.5 the game waited behind Fabric's "Incompatible mods" window. No more windows
+  (`-Dfabric.noGui=true`): a failure ends the run, and `gametest.ps1` names the mod.
+  ModernFix's line on the title screen is off (`mixin.feature.branding`): it has the version in
+  it and isn't in the template.
   Sodium 0.9.2 threw "Global terrain uniforms have not been updated" on every Fabric test
   screenshot (the screenshot's extra `GameRenderer.render` skips the extract step where Sodium
   re-arms its uniforms) - gametest `SodiumUniformsMixin` re-arms them at the end of each frame.
@@ -176,6 +177,18 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
     own pings, sees the client ahead. A run with Wurst switched off also got them. So the join is
     its own report line (after a 5 s settle) and the baseline ignores timer flags only in a window
     where the server was silent > 500 ms while the client stayed <= 22 ticks/s.
+  - **The client's ticks are lined up with Grim's pings** (`AnticheatTest.alignTicks`,
+    2026-12-31): plain walking got Timer flags in about half of the runs, with and without the
+    performance mods. At max settings Grim's timer allows 0 ms (default 120) and counts from its
+    last ping before the tick, so the time from that ping to the client's tick is all the client
+    may be early by (ticks land on frames, a few ms of jitter is normal). Both sides tick every
+    50 ms, so it stays the same for a whole run, rejoins too: 45 ms in a recorded clean run,
+    24 ms in one that kept flagging. After the join the test measures it and makes the client's
+    ticks later once, to 40 ms; then 3 of 3 baselines were clean (they started at 15, 17, 4 ms).
+    A flagged move is cancelled and set back, so Simulation/GroundSpoof follow a timer flag.
+    Joining again, repeating the baseline and excusing timer flags were tried first: no use.
+    What's left is real lag: a 351 ms pause of the server at the start of ScaffoldWalk gave 31
+    flags and 1 block once (the other runs 0 flags, 14 blocks) - repeat before blaming a change.
   - Fabric's gametest harness can **deadlock closing the singleplayer world** while another heavy
     process starts (render thread in the deferred disconnect -> `IntegratedServer.halt`, server
     thread parked in the harness phaser): the servers are awaited before that world is created.

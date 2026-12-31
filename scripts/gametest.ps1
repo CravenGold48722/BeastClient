@@ -134,20 +134,7 @@ $watchdog = Start-Job -ArgumentList (Join-Path $root "$runDir\logs\latest.log"),
 			continue
 		}
 		$last = (Get-Item $gameLog).LastWriteTime
-		if($last -lt $startedAt)
-		{
-			continue
-		}
-		# mods that don't fit: Fabric shows a window and waits for a click
-		$misfits = Select-String -Path $gameLog -Pattern "^\s*- Mod '.+ requires|^\s*- Replace mod|^\s*- Install " |
-			ForEach-Object { $_.Line.Trim() }
-		if($misfits -and (Select-String -Path $gameLog -Pattern "Incompatible mods found!" -Quiet))
-		{
-			(@("Fabric didn't start the game, the mods don't fit:") + $misfits) | Out-File $hangMarker -Encoding utf8
-			Stop-Process -Id $game.ProcessId -Force
-			return
-		}
-		if(((Get-Date) - $last).TotalMinutes -lt 4)
+		if($last -lt $startedAt -or ((Get-Date) - $last).TotalMinutes -lt 4)
 		{
 			continue
 		}
@@ -206,6 +193,11 @@ try
 		$script:errors.Add($Matches[3])
 		$script:nextIsCause = $false
 		
+	}elseif($line -match "^\s*- (Mod '.+ requires .*)$")
+	{
+		# Fabric didn't start the game: the mods don't fit together
+		$script:errors.Add($Matches[1])
+
 	}elseif($line -match ": error: |^> Task \S+ FAILED" -and $line -notmatch "runClientGameTest")
 	{
 		# compile errors etc. from Gradle
@@ -220,9 +212,7 @@ Remove-Job $watchdog -Force -ErrorAction SilentlyContinue
 if(Test-Path $hangMarker)
 {
 	$script:complete = $false
-	$why = @(Get-Content $hangMarker)
-	if($why[0] -match "the mods don't fit") { $script:errors.Insert(0, $why -join " ") }
-	else { $script:errors.Insert(0, "The game hung (no output for 4 minutes) and was stopped - thread dump in build\gametest-hang.txt") }
+	$script:errors.Insert(0, "The game hung (no output for 4 minutes) and was stopped - thread dump in build\gametest-hang.txt")
 }
 
 $time = (Get-Date) - $start

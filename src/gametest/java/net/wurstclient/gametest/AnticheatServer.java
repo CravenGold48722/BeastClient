@@ -102,6 +102,11 @@ public final class AnticheatServer
 			Pattern.compile("\\[Windfall\\] \\[[^\\]]+\\] \\S+ VL="), null);
 	}
 	
+	public boolean isGrim()
+	{
+		return "Grim".equals(name);
+	}
+	
 	public boolean isWindfall()
 	{
 		return "Windfall".equals(name);

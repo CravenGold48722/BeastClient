@@ -132,7 +132,10 @@ def gameTestJvmFlags = ["-Xms512M", "-Xmx2G", "-XX:+UseG1GC",
 	"-XX:MaxGCPauseMillis=50", "-XX:+ParallelRefProcEnabled",
 	"-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication",
 	"-XX:G1PeriodicGCInterval=10000", "-XX:MinHeapFreeRatio=10",
-	"-XX:MaxHeapFreeRatio=25", "-XX:ReservedCodeCacheSize=192M"]
+	"-XX:MaxHeapFreeRatio=25", "-XX:ReservedCodeCacheSize=192M",
+	// a failed test ends the run: no "Minecraft has crashed" window that
+	// waits to be closed (user, 2026-12-31)
+	"-Dfabric.noGui=true"]
 
 // The test client's default skin comes from its id, which comes from its name:
 // it keeps the one of its old name, so its arm looks like in the templates.
@@ -175,6 +178,7 @@ loom {
 			source = sourceSets.gametest
 			runDir = "build/run/clientGameTestWithMods"
 			vmArg("-Dfabric.client.gametest")
+			vmArg("-Dfabric.noGui=true")
 			vmArg("-Dfabric.client.gametest.disableNetworkSynchronizer=true")
 			vmArg("-Dwurst.test.withMods=true")
 			vmArg("-Dwurst.test.templateDir=$screenshotTemplateDir")

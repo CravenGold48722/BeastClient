@@ -6,6 +6,7 @@
     "ConnectionMixin"
   ],
   "client": [
+    "DeltaTrackerTimerAccessor",
     "ScreenMixin",
     "SodiumUniformsMixin",
     "ThreadingImplMixin"

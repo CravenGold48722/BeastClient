@@ -43,7 +43,7 @@ public final class CopyItemCmdTest extends SingleplayerTest
 		assertOneItemInSlot(39, Items.GOLDEN_HELMET);
 		
 		// .copyitem the helmet
-		runWurstCommand("copyitem Wurst-Bot head");
+		runWurstCommand("copyitem Beast-Bot head");
 		clearToasts();
 		context.takeScreenshot("copyitem_command_result");
 		assertOneItemInSlot(0, Items.GOLDEN_HELMET);

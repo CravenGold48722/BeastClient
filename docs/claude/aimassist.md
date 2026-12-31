@@ -205,7 +205,7 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
   ticks, counted in an UpdateListener - sampled between ticks a hit's full hurt time is
   already gone) and still a husk on Intave (VexBot is Fabric-only, Intave is Paper). First Grim
   run (2026-10-15): clean, 9 hits, 9/9 jump resets. Grim checks the bot too: only flag lines
-  naming `Wurst-Bot` count (`AnticheatServer.CLIENT_NAME`), others are logged as "another
+  naming `Beast-Bot` count (`AnticheatServer.CLIENT_NAME`), others are logged as "another
   player". `set("AimAssist", "Auto combo", true)` must come before that branch (it fought
   without the combo once: never sprinted, so never hit). BowAimbot's lead comes from `util/BallisticSolver`
   (vanilla projectile physics, tested in `BallisticSolverTest`) plus `util/TargetPredictor`:

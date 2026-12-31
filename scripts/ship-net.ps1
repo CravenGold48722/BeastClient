@@ -1,5 +1,5 @@
 # Ships the trainer's champion: puts it in the jar as the shipped net, builds
-# (with every test) and installs the jar in .minecraft\mods. No git.
+# (with every test) and installs the jar in the mods folder. No git.
 # Runs by itself whenever training ends, however it ends:
 #   - train.ps1 starts "ship-net -WaitPid <trainer>" next to every trainer, so
 #     stoptrain, -Until, a crash or a killed process all ship right after;
@@ -15,7 +15,8 @@ param(
 # into errors, which killed the first ship; exit codes are checked instead
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
-$Neural = Join-Path $env:APPDATA ".minecraft\wurst\neural"
+# $Neural and $Mods
+. "$PSScriptRoot\game-folder.ps1"
 $Dir = Join-Path $Neural "trainer"
 $Pending = Join-Path $Dir "ship-pending"
 # an exported champion whose build failed: the next ship builds it even
@@ -24,7 +25,6 @@ $Unbuilt = Join-Path $Dir "ship-unbuilt"
 $ShipLog = Join-Path $Dir "ship.log"
 $PidFile = Join-Path $Dir "pid"
 $Asset = Join-Path $Repo "src\main\resources\assets\wurst\neural\aimassist_pvp.bin"
-$Mods = Join-Path $env:APPDATA ".minecraft\mods"
 
 function Note([string]$m) {
 	New-Item -ItemType Directory -Force $Dir | Out-Null

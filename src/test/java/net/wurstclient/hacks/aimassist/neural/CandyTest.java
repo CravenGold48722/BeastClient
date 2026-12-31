@@ -63,6 +63,30 @@ public final class CandyTest
 	}
 	
 	@Test
+	public void eachTypeOfHitKeepsTheStreakAliveForItsOwnTime()
+	{
+		assertStreakLives(Candy.SPRINT, 40);
+		assertStreakLives(Candy.CRIT, 60);
+		assertStreakLives(Candy.REGULAR, 80);
+	}
+	
+	/** Whatever comes next: the last hit decides how long there is. */
+	private static void assertStreakLives(int type, int ticks)
+	{
+		for(int next : new int[]{Candy.REGULAR, Candy.CRIT, Candy.SPRINT})
+		{
+			Candy c = new Candy();
+			c.hit(type, 0, 20, false);
+			c.hit(next, ticks, 20, false);
+			assertEquals(2, c.streak());
+			Candy late = new Candy();
+			late.hit(type, 0, 20, false);
+			late.hit(next, ticks + 1, 20, false);
+			assertEquals(1, late.streak());
+		}
+	}
+	
+	@Test
 	public void streakEndsAfterTwoSecondsOrAHit()
 	{
 		Candy c = new Candy();

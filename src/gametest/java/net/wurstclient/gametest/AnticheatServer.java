@@ -44,7 +44,7 @@ public final class AnticheatServer
 		Pattern.compile("\u001B\\[[0-9;]*m|§.");
 	
 	/** The test client's name: flags for other players aren't its. */
-	private static final String CLIENT_NAME = "Wurst-Bot";
+	private static final String CLIENT_NAME = "Beast-Bot";
 	
 	private final String name;
 	private final File dir;

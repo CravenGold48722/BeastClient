@@ -26,9 +26,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Random;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Random;
 
 /**
  * Self-play training that runs until it's told to stop: {@code train.cmd}
@@ -372,107 +373,147 @@ final class ContinuousTrainer
 	static float[] learnFromFights(Path folder, int[] sizes, float[] theta,
 		long seed)
 	{
-		List<FightLog.Fight> fights =
-			FightLog.readAll(folder.resolve("fights"));
-		if(fights.isEmpty())
-		{
-			NeuralTrainer.REAL = List.of();
-			return theta;
-		}
 		Random rnd = new Random(seed);
-		java.util.Map<java.util.UUID, List<FightLog.Row>> byPlayer =
+		java.util.Map<java.util.UUID, Watched> players =
 			new java.util.LinkedHashMap<>();
-		List<float[]> xs = new ArrayList<>();
-		List<byte[]> ys = new ArrayList<>();
-		List<Float> ws = new ArrayList<>();
-		int mine = 0, theirs = 0;
-		for(FightLog.Fight f : fights)
+		MoveSample sample = new MoveSample(SAMPLES_MAX, rnd);
+		int fights = 0, mine = 0, theirs = 0;
+		for(Path file : FightLog.files(folder.resolve("fights")))
 		{
-			byPlayer.computeIfAbsent(f.opponent, k -> new ArrayList<>())
-				.addAll(f.theirs);
+			FightLog.Fight f = FightLog.read(file);
+			if(f == null || f.ours.size() < FightLog.MIN_TICKS)
+				continue;
+			fights++;
+			Watched player =
+				players.computeIfAbsent(f.opponent, k -> new Watched());
+			player.fights.add(file);
+			player.moves += f.theirs.size();
+			
 			java.util.Map<Integer, FightLog.Row> at = new java.util.HashMap<>();
 			for(FightLog.Row r : f.ours)
 				at.put(r.tick, r);
 			for(FightLog.Row r : f.ours)
 				if(r.human)
 				{
-					xs.add(r.x);
-					ys.add(r.y);
-					ws.add((float)weight(advantage(at, r.tick, true)));
+					sample.offer(r, weight(advantage(at, r.tick, true)));
 					mine++;
 				}
 			for(FightLog.Row r : f.theirs)
-			{
-				xs.add(r.x);
-				ys.add(r.y);
-				ws.add((float)weight(advantage(at, r.tick, false)));
-				theirs++;
-			}
+				sample.offer(r, weight(advantage(at, r.tick, false)));
+			theirs += f.theirs.size();
+		}
+		if(fights == 0)
+		{
+			NeuralTrainer.REAL = List.of();
+			return theta;
 		}
 		
 		// copies of the players, the most watched first
-		List<List<FightLog.Row>> players = new ArrayList<>(byPlayer.values());
-		players.sort((a, b) -> b.size() - a.size());
 		List<float[]> real = new ArrayList<>();
-		for(List<FightLog.Row> rows : players)
+		for(Watched p : players.values().stream()
+			.filter(p -> p.moves >= COPY_MIN)
+			.sorted(Comparator.comparingInt((Watched p) -> -p.moves))
+			.limit(COPIES_MAX).toList())
 		{
-			if(rows.size() < COPY_MIN || real.size() >= COPIES_MAX)
-				break;
-			int from = Math.max(0, rows.size() - SAMPLES_MAX);
-			int n = rows.size() - from;
-			float[][] x = new float[n][];
-			byte[][] y = new byte[n][];
-			for(int i = 0; i < n; i++)
-			{
-				x[i] = rows.get(from + i).x;
-				y[i] = rows.get(from + i).y;
-			}
+			List<FightLog.Row> rows = p.newestMoves(SAMPLES_MAX);
 			float[] copy = theta.clone();
-			Backprop.train(sizes, copy, x, y, n, 4, 0.003F,
-				new Random(rnd.nextLong()));
+			Backprop.train(sizes, copy,
+				rows.stream().map(r -> r.x).toArray(float[][]::new),
+				rows.stream().map(r -> r.y).toArray(byte[][]::new), rows.size(),
+				4, 0.003F, new Random(rnd.nextLong()));
 			real.add(copy);
 		}
 		NeuralTrainer.REAL = List.copyOf(real);
 		
-		// the imitation: a random SAMPLES_MAX of everything, weights
-		// normalized to a mean of 1
-		int n = Math.min(xs.size(), SAMPLES_MAX);
+		int n = sample.size();
 		if(n < 200)
 		{
 			log("Real fights: %d, %d players copied (too few moves to imitate)",
-				fights.size(), real.size());
+				fights, real.size());
 			return theta;
 		}
-		int[] pick = new int[xs.size()];
-		for(int i = 0; i < pick.length; i++)
-			pick[i] = i;
-		for(int i = pick.length - 1; i > 0; i--)
-		{
-			int j = rnd.nextInt(i + 1);
-			int t = pick[i];
-			pick[i] = pick[j];
-			pick[j] = t;
-		}
-		float[][] x = new float[n][];
-		byte[][] y = new byte[n][];
-		float[] w = new float[n];
-		double sum = 0;
-		for(int i = 0; i < n; i++)
-		{
-			x[i] = xs.get(pick[i]);
-			y[i] = ys.get(pick[i]);
-			w[i] = ws.get(pick[i]);
-			sum += w[i];
-		}
-		for(int i = 0; i < n; i++)
-			w[i] *= n / sum;
 		float[] nudged = theta.clone();
-		Backprop.train(sizes, nudged, x, y, w, n, 1, IMITATE_LR,
+		Backprop.train(sizes, nudged, sample.x, sample.y,
+			sample.normalizedWeights(), n, 1, IMITATE_LR,
 			new Random(rnd.nextLong()));
 		log("Real fights: %d, %d players copied, imitated %d moves (%d yours,"
-			+ " %d theirs in all)", fights.size(), real.size(), n, mine,
-			theirs);
+			+ " %d theirs in all)", fights, real.size(), n, mine, theirs);
 		return nudged;
+	}
+	
+	/** A real player's recorded fights (oldest first) and moves in all. */
+	private static final class Watched
+	{
+		final List<Path> fights = new ArrayList<>();
+		int moves;
+		
+		/** Their last moves, at most this many (read again from disk). */
+		List<FightLog.Row> newestMoves(int max)
+		{
+			List<FightLog.Row> newest = new ArrayList<>();
+			for(Path file : fights.reversed())
+			{
+				FightLog.Fight f = FightLog.read(file);
+				if(f == null)
+					continue;
+				int n = f.theirs.size();
+				newest.addAll(f.theirs
+					.subList(Math.max(0, n - (max - newest.size())), n));
+				if(newest.size() >= max)
+					break;
+			}
+			return newest;
+		}
+	}
+	
+	/**
+	 * A random sample of the moves offered to it, every one as likely as
+	 * any other, without keeping the rest (reservoir sampling).
+	 */
+	private static final class MoveSample
+	{
+		final float[][] x;
+		final byte[][] y;
+		private final float[] weight;
+		private final Random random;
+		private int offered;
+		
+		MoveSample(int max, Random random)
+		{
+			x = new float[max][];
+			y = new byte[max][];
+			weight = new float[max];
+			this.random = random;
+		}
+		
+		void offer(FightLog.Row row, double w)
+		{
+			int i = offered < x.length ? offered : random.nextInt(offered + 1);
+			offered++;
+			if(i >= x.length)
+				return;
+			x[i] = row.x;
+			y[i] = row.y;
+			weight[i] = (float)w;
+		}
+		
+		int size()
+		{
+			return Math.min(offered, x.length);
+		}
+		
+		/** The weights with a mean of 1. */
+		float[] normalizedWeights()
+		{
+			int n = size();
+			double sum = 0;
+			for(int i = 0; i < n; i++)
+				sum += weight[i];
+			float[] w = new float[n];
+			for(int i = 0; i < n; i++)
+				w[i] = (float)(weight[i] * n / sum);
+			return w;
+		}
 	}
 	
 	/**
@@ -522,7 +563,7 @@ final class ContinuousTrainer
 	
 	/** The shape of a network the trainer grows itself. */
 	static final int[] BOOTSTRAP_SIZES =
-		{NeuralObservation.SIZE, 48, 48, NeuralAction.OUTPUTS};
+		{NeuralObservation.SIZE, 64, 64, NeuralAction.OUTPUTS};
 	
 	/**
 	 * What training starts from: the network shipped in the jar, or - if
@@ -611,10 +652,9 @@ final class ContinuousTrainer
 	/**
 	 * Makes the hidden layers wider and gives the nets the observation's
 	 * new inputs, without forgetting anything (args: widen, the neural
-	 * folder, the shipped net's file, the width): new neurons get small
-	 * random inputs and no say in anything yet (zero weights out), new
-	 * inputs zero weights in, so every widened net still plays exactly as
-	 * before - training gives them their part. The shipped net, the
+	 * folder, the shipped net's file, the width): every widened net still
+	 * plays exactly as before ({@link NeuralNet#widen}) - training gives
+	 * the new neurons and inputs their part. The shipped net, the
 	 * training's checkpoint and the league are widened alike, from any
 	 * older observation version.
 	 */
@@ -636,17 +676,11 @@ final class ContinuousTrainer
 		float[] base = shipped.getParams();
 		Random random = new Random(0x51DE);
 		
-		float[] checkpoint = null;
-		try(InputStream in = Files.newInputStream(dir.resolve("checkpoint_"
-			+ Integer.toHexString(Arrays.hashCode(base)) + ".bin")))
-		{
-			NeuralNet net = NeuralNet.readAnyVersion(in);
-			if(Arrays.equals(net.getSizes(), from))
-				checkpoint = net.getParams();
-		}catch(IOException e)
-		{
-			// none
-		}
+		float[] checkpoint =
+			readSized(
+				dir.resolve("checkpoint_"
+					+ Integer.toHexString(Arrays.hashCode(base)) + ".bin"),
+				from);
 		List<float[]> hall = new ArrayList<>();
 		try(InputStream in = Files.newInputStream(dir.resolve("hall.bin")))
 		{
@@ -664,7 +698,7 @@ final class ContinuousTrainer
 			// none
 		}
 		
-		float[] wide = widen(from, to, base, random);
+		float[] wide = NeuralNet.widen(from, to, base, random);
 		// narrower only drops neurons that have no say yet: check it
 		NeuralNet before = new NeuralNet(from, base),
 			after = new NeuralNet(to, wide);
@@ -684,83 +718,62 @@ final class ContinuousTrainer
 				"resizing would change the net (by " + worst + ")");
 		NeuralTrainer.save(wide, to, asset);
 		if(checkpoint != null)
-			NeuralTrainer.save(widen(from, to, checkpoint, random), to,
-				dir.resolve("checkpoint_"
+			NeuralTrainer.save(NeuralNet.widen(from, to, checkpoint, random),
+				to, dir.resolve("checkpoint_"
 					+ Integer.toHexString(Arrays.hashCode(wide)) + ".bin"));
 		List<float[]> wideHall = new ArrayList<>();
 		for(float[] p : hall)
-			wideHall.add(widen(from, to, p, random));
+			wideHall.add(NeuralNet.widen(from, to, p, random));
 		writeHall(dir.resolve("hall.bin"), wideHall, to);
 		// and the league's pinned net
 		Path pinnedFile = dir.resolve("pinned.bin");
-		try(InputStream in = Files.newInputStream(pinnedFile))
-		{
-			NeuralNet pinned = NeuralNet.readAnyVersion(in);
-			if(Arrays.equals(pinned.getSizes(), from))
-				NeuralTrainer.save(widen(from, to, pinned.getParams(), random),
-					to, pinnedFile);
-		}catch(IOException e)
-		{
-			// none
-		}
+		float[] pinned = readSized(pinnedFile, from);
+		if(pinned != null)
+			NeuralTrainer.save(NeuralNet.widen(from, to, pinned, random), to,
+				pinnedFile);
 		// the champion too, with its number (it was read as v0 after a
 		// resize: aimassist_learned.bin no longer fit)
 		Path learned = folder.resolve("aimassist_learned.bin");
-		String champion = "none";
+		Champion champion = null;
 		try(InputStream in = Files.newInputStream(learned))
 		{
 			DataInputStream din =
 				new DataInputStream(new BufferedInputStream(in));
 			din.readInt();
 			NeuralNet net = NeuralNet.readAnyVersion(din);
-			int version = din.readInt();
 			if(Arrays.equals(net.getSizes(), from))
-			{
-				writeChampion(learned,
-					new Champion(widen(from, to, net.getParams(), random),
-						version),
-					to, Arrays.hashCode(wide));
-				champion = "v" + version;
-			}
+				champion = new Champion(
+					NeuralNet.widen(from, to, net.getParams(), random),
+					din.readInt());
 		}catch(IOException e)
 		{
 			// none
 		}
-		System.out.println("Widened " + Arrays.toString(from) + " -> "
-			+ Arrays.toString(to) + " (checkpoint: " + (checkpoint != null)
-			+ ", league: " + hall.size() + ", champion: " + champion + ")");
+		if(champion != null)
+			writeChampion(learned, champion, to, Arrays.hashCode(wide));
+		System.out.println(
+			"Widened " + Arrays.toString(from) + " -> " + Arrays.toString(to)
+				+ " (checkpoint: " + (checkpoint != null) + ", league: "
+				+ hall.size() + ", pinned: " + (pinned != null) + ", champion: "
+				+ (champion != null ? "v" + champion.version : "none") + ")");
 	}
 	
-	static float[] widen(int[] from, int[] to, float[] p, Random random)
+	/**
+	 * The weights in a net's file if it has these sizes, else null. The file
+	 * is closed again by then: Windows doesn't replace an open one (the
+	 * pinned net stayed narrow in the widen of 2026-12-31).
+	 */
+	private static float[] readSized(Path file, int[] sizes)
 	{
-		float[] q = new float[NeuralNet.paramCount(to)];
-		// the attention (after the layers) as it was
-		System.arraycopy(p, NeuralNet.layerCount(from), q,
-			NeuralNet.layerCount(to), NeuralHistory.PARAMS);
-		int[] fo = Backprop.offsets(from), too = Backprop.offsets(to);
-		int last = to.length - 1;
-		for(int l = 1; l <= last; l++)
+		try(InputStream in = Files.newInputStream(file))
 		{
-			int fIn = from[l - 1], fOut = from[l], tIn = to[l - 1],
-				tOut = to[l];
-			double scale = 0.5 / Math.sqrt(tIn);
-			for(int o = 0; o < tOut; o++)
-			{
-				for(int i = 0; i < tIn; i++)
-				{
-					float w;
-					if(o < fOut)
-						// an old neuron: as it was, deaf to the new ones
-						w = i < fIn ? p[fo[l] + o * fIn + i] : 0;
-					else
-						w = (float)(random.nextGaussian() * scale);
-					q[too[l] + o * tIn + i] = w;
-				}
-				q[too[l] + tIn * tOut + o] =
-					o < fOut ? p[fo[l] + fIn * fOut + o] : 0;
-			}
+			NeuralNet net = NeuralNet.readAnyVersion(in);
+			return Arrays.equals(net.getSizes(), sizes) ? net.getParams()
+				: null;
+		}catch(IOException e)
+		{
+			return null;
 		}
-		return q;
 	}
 	
 	/** Each kind of fight's least win rate for a promotion. */

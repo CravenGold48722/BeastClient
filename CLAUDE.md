@@ -33,8 +33,11 @@ is done and verified, not mid-task and not for questions/read-only work):
 2. Commit everything that belongs to the task on `main` (message ends with the
    `Co-Authored-By` line from the session's attribution reminder) and `git push BeastClient main`.
 3. Move the new jar from `build/libs/` (the highest `Beast-Client-v*.jar`; the build bumps
-   `mod_version` every time) to `%APPDATA%\.minecraft\mods`, deleting the previous
-   `Beast-Client-*.jar` there first - only one Beast jar may be in mods.
+   `mod_version` every time) to `%APPDATA%\Polyfrost\OneClient\.minecraft\mods\26.1.2 Fabric`
+   (the user plays through OneClient since 2026-11-29; `scripts/game-folder.ps1` has the path
+   for the scripts), deleting the previous `Beast-Client-*.jar` there first - only one Beast
+   jar may be in mods. Everything in `wurst/` that the user's game writes is in that
+   `.minecraft` too, not in `%APPDATA%\.minecraft`.
 4. Say in the report that it was committed, pushed and installed (with the commit hash and the
    jar name).
 

@@ -189,6 +189,7 @@ public final class NeuralTrainer
 			case "forever" -> ContinuousTrainer.run(args);
 			case "export" -> ContinuousTrainer.export(args);
 			case "echo" -> EchoPolicy.calibrate(args);
+			case "rival" -> RivalNet.run(args);
 			case "teach" -> ItemTeacher.teach(args);
 			case "widen" -> ContinuousTrainer.widen(args);
 			case "selfplay" ->

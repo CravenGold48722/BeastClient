@@ -97,7 +97,7 @@ fabricApi.configureTests {
 	enableGameTests = false
 	enableClientGameTests = true
 	modId = "wurst_testmod"
-	username = "Wurst-Bot"
+	username = "Beast-Bot"
 }
 
 // ── Screenshot templates for the client gametests ───────────────────────
@@ -176,7 +176,7 @@ loom {
 				vmArg("-Dwurst.test.only=$onlyTests")
 			if (updateScreenshots)
 				vmArg("-Dwurst.test.updateTemplates=true")
-			programArg("--username=Wurst-Bot")
+			programArg("--username=Beast-Bot")
 		}
 	}
 }

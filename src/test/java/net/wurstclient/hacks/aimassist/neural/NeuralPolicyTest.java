@@ -54,8 +54,10 @@ public class NeuralPolicyTest
 		double ns =
 			NeuralTrainer.nanosPerForward(policy.getSizes(), netParams());
 		System.out.printf("%.0f ns per decision%n", ns);
-		// one decision a tick = 20 a second
-		assertTrue(ns < 5_000, ns + " ns");
+		// one decision a tick: 25 us is 0.05% of it. (5 us was the 48-wide
+		// net on an idle PC; 64 wide takes 5.4, and a limit that tight failed
+		// the build whenever something else was running)
+		assertTrue(ns < 25_000, ns + " ns");
 	}
 	
 	private static float[] netParams() throws Exception

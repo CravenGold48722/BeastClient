@@ -454,7 +454,7 @@ def prepareIntaveServer = tasks.register("prepareIntaveServer", PrepareTestServe
 }
 
 // offline mode: the bot's UUID comes from its name
-def botUuid = UUID.nameUUIDFromBytes("OfflinePlayer:Wurst-Bot".getBytes("UTF-8"))
+def botUuid = UUID.nameUUIDFromBytes("OfflinePlayer:Beast-Bot".getBytes("UTF-8"))
 
 def prepareWindfallServer = tasks.register("prepareWindfallServer", PrepareTestServer) {
 	dependsOn buildWindfall, downloadPaperServer, downloadPacketEvents
@@ -473,7 +473,7 @@ def prepareWindfallServer = tasks.register("prepareWindfallServer", PrepareTestS
 		"server.properties": serverProperties(windfallPort, "Wurst test (Windfall)"),
 		// op only for /windfall alerts (see the top) - Windfall's checks
 		// don't look at op or permissions
-		"ops.json": """[{"uuid": "${botUuid}", "name": "Wurst-Bot", "level": 4, "bypassesPlayerLimit": false}]\n""",
+		"ops.json": """[{"uuid": "${botUuid}", "name": "Beast-Bot", "level": 4, "bypassesPlayerLimit": false}]\n""",
 		// no usage statistics sent from test runs
 		"config/bStats/config.yml": "enabled: false\n",
 		"plugins/bStats/config.yml": "enabled: false\n",

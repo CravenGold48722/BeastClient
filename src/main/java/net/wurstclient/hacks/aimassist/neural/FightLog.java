@@ -252,27 +252,23 @@ public final class FightLog
 	
 	// ── reading (trainer) ───────────────────────────────────────────────
 	
-	/** Every fight in the folder recorded with the current inputs. */
-	public static List<Fight> readAll(Path folder)
+	/**
+	 * The recorded fights, oldest first. Read them one at a time: together
+	 * they were 490 MB after two months (train lite has 256).
+	 */
+	public static List<Path> files(Path folder)
 	{
-		List<Fight> fights = new ArrayList<>();
 		if(!Files.isDirectory(folder))
-			return fights;
+			return List.of();
 		try(var files = Files.list(folder))
 		{
-			for(Path p : (Iterable<Path>)files.sorted()::iterator)
-			{
-				if(!p.toString().endsWith(".fight.gz"))
-					continue;
-				Fight f = read(p);
-				if(f != null && f.ours.size() >= MIN_TICKS)
-					fights.add(f);
-			}
+			return files.filter(p -> p.toString().endsWith(".fight.gz"))
+				.sorted().toList();
 		}catch(IOException e)
 		{
 			e.printStackTrace();
+			return List.of();
 		}
-		return fights;
 	}
 	
 	/** One fight, or null if it's from other inputs or unreadable. */

@@ -71,7 +71,9 @@ it remembers"). With Neural network on, Combat style isn't used. Three layers of
   adapting vs fixed 77.7% vs 77.8% with v6, 79.2 vs 79.0 before - neutral in the simulator
   (~15 hit events a fight is little signal); a big config sweep found nothing better
   (76.9-79.3% everything). It's there because the user asked; it must never cost more than
-  2 points (the test's assert).
+  2 points (the test's assert). That assert failed by luck until 2026-12-31 (40 series = the two
+  means 1.2 points apart by chance alone; 24,000 fights with v7: 78.7 vs 78.8%); now 100 series
+  on every core.
 - **During the fight, per opponent - `OnlineLearner`** (with "Learn in game", default on;
   "Learning CPU" 35% of one core, one min-priority thread): `OpponentRecorder` infers the
   opponent's keys from their movement/jumps/sprint/sneak/swings and the observation they had;
@@ -148,7 +150,7 @@ it remembers"). With Neural network on, Combat style isn't used. Three layers of
   resources ... in the background while I'm doing other stuff": 1 thread, `-Dnn.duty=0.1` =
   works 10% of the time and sleeps 9x as long as it worked after every generation and around
   the duel/yardstick (`NeuralTrainer.dutyPause`), 16 pairs x 12 games, idle priority,
-  `-Xmx128m` SerialGC - measured 1.3% of the PC's CPU, 54 MB, ~670 fights/s), `stoptrain`
+  `-Xmx256m` SerialGC - measured 1.3% of the PC's CPU, 54 MB, ~670 fights/s), `stoptrain`
   (= `train stop`: stop file, waits for the round check, kills after 60 s), `train status`,
   `train install` / `uninstall`.
   **24/7** (user, 2026-10-31): a scheduled run leaves `trainer/then-lite`; when it ends (its
@@ -280,7 +282,7 @@ ours (user: compare only, for now).
   PvpSim's cost match and retrain. Walking backwards is the net's own spacing (S 51% in
   self-play, 66% on the real rows); resetting the inputs the sim never varies (gear difference
   x77/x78 - your toughness ~3.5 higher than theirs -, bystanders x69-71, their shield up x29,
-  aim error/facing) changed nothing (`TmpFightCheckTest.whatDrivesS`).
+  aim error/facing) changed nothing.
 - **`MoveRules`** (user, 2026-11-10: "fix the walking backwards and the one sided strafing";
   Blingcapy FT2 lost 0-2 by a few HP: S 38-51%, seconds of backing off 4-8 blocks out while
   they stood, in reach 43%; A/D 100% one side per fight - the net circles one way in its own
@@ -372,6 +374,32 @@ ours (user: compare only, for now).
   degree / click gate), keeps its target while using items and behind cover (picked up only in
   sight). Range = the slider's max, FOV 360 were already so. Hits still need vanilla reach,
   `canLandGoodHit` (the sim trains only those) and HitCheck.
+- **2026-12-31**, after two months (the user had edited by hand on 12-24/25):
+  - **64 wide**: [351, 64, 64, 23]. Plateau: 4,000 generations from 10-31 to 11-06 with the
+    yardstick flat (SprintCombo 61-66, CritTrader 77-81), v5-v7 promoted by 0.9-1.4 points,
+    nothing after v7 above 50.1%. Training runs at 75% of the 48-wide speed (58 vs 77 fights/s).
+    `NeuralHistory.IN` stays 48 (the first 48 neurons, whatever the width): it and `TICKS` are
+    part of every weights file. Set to 64 and 200 by hand, no net loaded any more ("EOFException"
+    then, a clear message now) and the trainer started growing a new one.
+  - `widen` closes a file before replacing it (Windows refused, so `pinned.bin` stayed narrow
+    and it said nothing); `WidenTest.widensEveryFile`. The game widens a player's saved copy when
+    it loads it (`NeuralNet.widenedTo`) - before, every copy was dropped after a resize.
+  - **`train lite` ran out of memory** at every start: `learnFromFights` held all recorded
+    fights at once (346,000 rows, 490 MB; the full trainer's 1 GB was next). Now one fight at a
+    time: a reservoir sample for the imitation, then each copied player's newest 20,000 moves.
+  - **The game's folder is OneClient's** and is written down once, in `scripts/game-folder.ps1`:
+    train.ps1 still used `.minecraft`, so it learned from November's fights only, and ship-net
+    looked for `ship-pending` where train.ps1 never put it (nothing shipped, no lite after the
+    scheduled runs). The trainer moved over; the 48-wide one is still in `.minecraft`.
+  - **Candy**: a streak lives 2 s after a sprint hit, 3 s after a crit, 4 s after a plain full
+    hit (`Candy.streakTicks`, the last hit's type decides; user). On a webbed opponent crits pay
+    2 + 2^(n-1), sprint and plain hits n / 2 (user, 12-24).
+  - **`train rival`** (`RivalNet`; user: a way to test against ../testingagainstneural, copying
+    nothing): loads that mod's jar and lets its network ("AJAX", 62 inputs, 40 ticks of memory)
+    play in PvpSim - its own camera, clicks at any charge, 3 ticks late, a vanilla server's reach
+    slack for both. v7 wins 99.5% (it lands 38% of its clicks; 85% if it sees as early as ours).
+    It also loses to SprintCombo, CritTrader and Counter (0-4%) and beats Spammer. Only the
+    simulator: there our camera is the simulator's, not AimAssist's.
 - Speed: FMA in `NeuralNet.forwardPlain` (`Math.fma`) and `VectorKernel` (bit-identical to each
   other; on this CPU neither faster nor slower); FFA opponents decide two at a time
   (`PvpSim.Batchable`, `VectorKernel.forwardPair`: each weight vector loaded once for both,

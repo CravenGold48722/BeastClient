@@ -9,10 +9,12 @@ package net.wurstclient.hacks.aimassist.neural;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
+import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -278,15 +280,83 @@ public final class NeuralNet
 		int[] sizes = new int[in.readInt()];
 		for(int i = 0; i < sizes.length; i++)
 			sizes[i] = in.readInt();
+		return new NeuralNet(sizes, readParams(in, sizes, version));
+	}
+	
+	private static float[] readParams(DataInputStream in, int[] sizes,
+		int version) throws IOException
+	{
 		float[] params = new float[paramCount(sizes)];
 		// before version 13 there was no attention: it starts fresh
 		int stored = version >= 13 ? params.length : layerCount(sizes);
-		for(int i = 0; i < stored; i++)
-			params[i] = in.readFloat();
+		try
+		{
+			for(int i = 0; i < stored; i++)
+				params[i] = in.readFloat();
+		}catch(EOFException e)
+		{
+			throw new IOException("The file ends before the " + stored
+				+ " weights of a " + Arrays.toString(sizes) + " net: it's cut"
+				+ " off, or was written with another NeuralHistory.IN or TICKS",
+				e);
+		}
 		if(stored < params.length)
 			System.arraycopy(NeuralHistory.initialParams(), 0, params, stored,
 				NeuralHistory.PARAMS);
-		return new NeuralNet(sizes, params);
+		return params;
+	}
+	
+	/**
+	 * This net with wider layers, playing exactly as before (see
+	 * {@link #widen}) - itself if it has those sizes already, null if it
+	 * can't be widened to them.
+	 */
+	public NeuralNet widenedTo(int[] to)
+	{
+		if(Arrays.equals(sizes, to))
+			return this;
+		if(sizes.length != to.length)
+			return null;
+		for(int l = 0; l < to.length; l++)
+			if(to[l] < sizes[l])
+				return null;
+		return new NeuralNet(to, widen(sizes, to, params, new Random(0x51DE)));
+	}
+	
+	/**
+	 * The weights p of a net of the sizes "from" for one of the sizes "to":
+	 * new neurons get small random inputs and no say in anything yet (zero
+	 * weights out), new inputs zero weights in.
+	 */
+	public static float[] widen(int[] from, int[] to, float[] p, Random random)
+	{
+		float[] q = new float[paramCount(to)];
+		// the attention (after the layers) as it was
+		System.arraycopy(p, layerCount(from), q, layerCount(to),
+			NeuralHistory.PARAMS);
+		int[] fo = Backprop.offsets(from), too = Backprop.offsets(to);
+		for(int l = 1; l < to.length; l++)
+		{
+			int fIn = from[l - 1], fOut = from[l], tIn = to[l - 1],
+				tOut = to[l];
+			double scale = 0.5 / Math.sqrt(tIn);
+			for(int o = 0; o < tOut; o++)
+			{
+				for(int i = 0; i < tIn; i++)
+				{
+					float w;
+					if(o < fOut)
+						// an old neuron: as it was, deaf to the new ones
+						w = i < fIn ? p[fo[l] + o * fIn + i] : 0;
+					else
+						w = (float)(random.nextGaussian() * scale);
+					q[too[l] + o * tIn + i] = w;
+				}
+				q[too[l] + tIn * tOut + o] =
+					o < fOut ? p[fo[l] + fIn * fOut + o] : 0;
+			}
+		}
+		return q;
 	}
 	
 	public static NeuralNet read(InputStream stream) throws IOException
@@ -308,13 +378,6 @@ public final class NeuralNet
 			throw new IOException(
 				"Wrong input/output size: " + Arrays.toString(sizes));
 		
-		float[] params = new float[paramCount(sizes)];
-		int stored = version >= 13 ? params.length : layerCount(sizes);
-		for(int i = 0; i < stored; i++)
-			params[i] = in.readFloat();
-		if(stored < params.length)
-			System.arraycopy(NeuralHistory.initialParams(), 0, params, stored,
-				NeuralHistory.PARAMS);
-		return new NeuralNet(sizes, params);
+		return new NeuralNet(sizes, readParams(in, sizes, version));
 	}
 }

@@ -54,7 +54,7 @@ import net.wurstclient.settings.CheckboxSetting;
  */
 public final class AnticheatTest
 {
-	private static final String BOT = "Wurst-Bot";
+	private static final String BOT = "Beast-Bot";
 	
 	private final ClientGameTestContext context;
 	private final TestInput input;

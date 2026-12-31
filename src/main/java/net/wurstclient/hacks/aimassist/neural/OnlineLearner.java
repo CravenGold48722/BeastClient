@@ -1426,8 +1426,13 @@ public final class OnlineLearner
 						delta[i] = din.readFloat();
 				}
 			}
-			if(clone != null && !Arrays.equals(clone.getSizes(), sizes))
-				return;
+			if(clone != null)
+			{
+				// copied before the net was made wider: still the same player
+				clone = clone.widenedTo(sizes);
+				if(clone == null)
+					return;
+			}
 			
 			Profile p = profile(id);
 			if(p.clone == null && clone != null)

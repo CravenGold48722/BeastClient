@@ -4,7 +4,7 @@
 #                        nightly and morning runs are idle too)
 #   train -Until 07:00   start, stop by itself at 07:00
 #   train lite           super light: 1 thread working 10% of the time, idle priority,
-#                        128 MB - run it in the background while you do other things
+#                        256 MB at most - run it in the background while you do other things
 #   train status         is it running, the last log lines
 #   train stop           stop it (= stoptrain)
 #   train install        train every night and morning (scheduled tasks "Beast Client nightly
@@ -26,8 +26,10 @@
 #   train hold -WhilePid N   pause (suspend) the trainer until process N ends - every
 #                        gametest client does this for itself (TrainerHold; -PkeepTraining
 #                        doesn't); nothing it learned is lost
+#   train rival          the champion against testingagainstneural's network (AJAX) in the
+#                        simulator, ~30 s (-Fights 1000 for more; -RivalJar <its jar>)
 param(
-	[ValidateSet("start", "lite", "stop", "status", "install", "uninstall", "nightly", "continue", "watchdog", "hold")]
+	[ValidateSet("start", "lite", "stop", "status", "install", "uninstall", "nightly", "continue", "watchdog", "hold", "rival")]
 	[string]$Action = "start",
 	[string]$Until = "",
 	[int]$Threads = 0,
@@ -40,7 +42,10 @@ param(
 	# a scheduled run (the tasks pass it): lite takes over when it ends
 	[switch]$Scheduled,
 	# hold: the process (a test client) the trainer waits for
-	[int]$WhilePid = 0
+	[int]$WhilePid = 0,
+	# rival: the other network's jar (next to this repo), and how many fights
+	[string]$RivalJar = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "testingagainstneural.jar"),
+	[int]$Fights = 400
 )
 # the scheduled runs (nightly, morning) too: Idle (user, 2026-10-30). With
 # nothing else running, Idle gets every core anyway; BelowNormal made the PC
@@ -50,7 +55,7 @@ $ScheduledPriority = "Idle"
 
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
-$Neural = Join-Path $env:APPDATA ".minecraft\wurst\neural"
+. "$PSScriptRoot\game-folder.ps1"
 $Dir = Join-Path $Neural "trainer"
 $Jar = Join-Path $Dir "beast-trainer.jar"
 $Log = Join-Path $Dir "train.log"
@@ -175,7 +180,7 @@ function Start-Trainer([string]$until, [string]$priority, [switch]$lite) {
 		$n = if ($Threads -gt 0) { $Threads } else { 1 }
 		# (2 JIT compiler threads, not ~4: they only work while it warms up;
 		# a smaller code cache - lite's speed and fights stay the same)
-		$argList = @("-Xms32m", "-Xmx128m", "-XX:+UseSerialGC",
+		$argList = @("-Xms32m", "-Xmx256m", "-XX:+UseSerialGC",
 			"-XX:CICompilerCount=2", "-XX:ReservedCodeCacheSize=64m",
 			"-Dnn.threads=$n", "-Dnn.duty=0.1", "-Dnn.pairs=16", "-Dnn.games=12")
 	} else {
@@ -280,7 +285,7 @@ switch ($Action) {
 	}
 	"lite" {
 		$p = Start-Trainer $Until "Idle" -lite
-		Write-Host "Light training in the background (process $($p.Id): 1 thread, ~10% of it, idle priority, 128 MB)."
+		Write-Host "Light training in the background (process $($p.Id): 1 thread, ~10% of it, idle priority, 256 MB at most)."
 		Write-Host "  stoptrain     stop it"
 		Write-Host "  train status  progress (log: $Log)"
 	}
@@ -347,6 +352,15 @@ switch ($Action) {
 			$p = Start-LiteUntilNext
 			if ($p) { Note "nothing training: lite (process $($p.Id))" }
 		}
+	}
+	"rival" {
+		# its own copy of the jar: a trainer may be running from $Jar
+		Push-Location $Repo
+		try { & .\gradlew.bat neuralTrainerJar -q -PnoAnticheat | Out-Host } finally { Pop-Location }
+		if ($LASTEXITCODE -ne 0) { throw "Couldn't build the trainer." }
+		& ((Find-Java) -replace 'javaw\.exe$', 'java.exe') --add-modules jdk.incubator.vector `
+			-cp (Join-Path $Repo "build\neural\beast-trainer.jar") `
+			net.wurstclient.hacks.aimassist.neural.NeuralTrainer rival $RivalJar $Neural $Fights
 	}
 	"continue" {
 		$p = Start-LiteUntilNext

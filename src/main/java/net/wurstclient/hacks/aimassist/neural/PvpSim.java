@@ -258,11 +258,41 @@ public final class PvpSim
 		 * (server-side bots and lag reach further).
 		 */
 		double reach = REACH;
+		/**
+		 * How much further away than that they may really be when the hit
+		 * arrives (you see them late): little, like an anticheat. A vanilla
+		 * server allows 3 blocks (handleAttack).
+		 */
+		double serverSlack = 0.1;
 		
 		// the camera
 		double aimRate, aimNoise, aimLead;
 		double lastNeedYaw = Double.NaN;
 		float prevYaw, prevPitch;
+		/**
+		 * Its policy turns the camera itself (turn()): the simulator's own
+		 * aim leaves it alone.
+		 */
+		boolean ownCamera;
+		
+		/** The camera's turn this tick, by a policy that aims itself. */
+		void turn(float yawDelta, float pitchDelta)
+		{
+			prevYaw = yaw;
+			prevPitch = pitch;
+			yaw = (float)wrap(yaw + yawDelta);
+			pitch = Math.max(-90, Math.min(90, pitch + pitchDelta));
+		}
+		
+		/**
+		 * Minecraft.startAttack on nothing: the charge is gone all the same.
+		 */
+		void swingAtAir()
+		{
+			swings++;
+			lastSwingTick = sim.tick;
+			attackTicker = 0;
+		}
 		
 		// the look vector, worked out once per yaw/pitch (trig is most of a
 		// tick's cost otherwise)
@@ -2356,7 +2386,7 @@ public final class PvpSim
 		// the server checks the real position (a little lenient)
 		double eyeY = f.y + f.eyeHeight();
 		if(boxDistance(f.x, eyeY, f.z, t.x, t.y, t.z,
-			SimFighter.height(t.sneaking)) > f.reach + 0.1)
+			SimFighter.height(t.sneaking)) > f.reach + f.serverSlack)
 			return;
 			
 		// a raised shield facing the attacker blocks it all: blockedByItem
@@ -2878,6 +2908,8 @@ public final class PvpSim
 	/** Follows the other one like a hand on a mouse: lag, lead, noise. */
 	void aim(SimFighter f, SimFighter op)
 	{
+		if(f.ownCamera)
+			return;
 		Snapshot s = op.seen(f.viewDelay);
 		double eyeY = f.y + f.eyeHeight();
 		double h = SimFighter.height(s.sneaking);

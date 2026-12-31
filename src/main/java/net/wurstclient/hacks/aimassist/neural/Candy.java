@@ -13,10 +13,11 @@ package net.wurstclient.hacks.aimassist.neural;
 
 /**
  * The reward ("candy", user's rules in docs/TRAINING.MD), the same in the
- * simulator and in real fights. A streak of good hits, each within 2 s of
- * the last and none taken in between, pays more per hit: plain charged hits
- * 1, 2, 3, 4..., crits 1, 2, 3, 5, 8... (Fibonacci), sprint hits 1, 2, 4,
- * 8... A hit taken halves the candy and takes 5 more. 10 s away from the
+ * simulator and in real fights. A streak of good hits, none taken in
+ * between, pays more per hit: plain charged hits 1, 2, 3, 4..., crits 2, 3,
+ * 5, 8... (Fibonacci), sprint hits 1, 2, 4, 8... It dies 2 s after a sprint
+ * hit, 3 s after a crit and 4 s after a plain one ({@link #streakTicks}). A
+ * hit taken halves the candy and takes 5 more. 10 s away from the
  * fight (not near, no damage either way) costs 1 a second, being stuck in a
  * web 10 a second; trapping the opponent in your web gives 10 and 1 a second
  * it stays in. Every gain is scaled by health / 20 and rounded to the
@@ -29,7 +30,10 @@ public final class Candy
 	// MAKING THE STREAK 40 TICKS(2 seconds) INSTEAD OF 100 TICKS(5 seconds)
 	// TEACHES IT TO ACTUALLY COMBO INSTEAD OF JUST SPRINT-HITTING, DO NOT
 	// CHANGE THIS
-	public static final int STREAK_TICKS = 40, IDLE_TICKS = 200;
+	public static final int SPRINT_STREAK_TICKS = 40;
+	/** Crits and plain full hits get longer (user, 2026-12-31). */
+	public static final int CRIT_STREAK_TICKS = 60, REGULAR_STREAK_TICKS = 80;
+	public static final int IDLE_TICKS = 200;
 	/** "Near the opponent": within this many blocks. */
 	public static final double NEAR = 6;
 	public static final double MAX_TURN_SPEED = 1800;
@@ -37,7 +41,7 @@ public final class Candy
 	
 	private double total;
 	private int streak;
-	private int lastHitTick = NEVER, lastActiveTick;
+	private int lastHitTick = NEVER, lastHitType, lastActiveTick;
 	private int stuckTicks, trapTicks, idleTicks;
 	private int lastTrapTick = NEVER;
 	private boolean jumpPaid;
@@ -77,14 +81,26 @@ public final class Candy
 	 */
 	public void hit(int type, int tick, float health, boolean webbed)
 	{
-		if(tick - lastHitTick > STREAK_TICKS)
+		if(tick - lastHitTick > streakTicks(lastHitType))
 			streak = 0;
 		streak++;
 		lastHitTick = tick;
+		lastHitType = type;
 		lastActiveTick = tick;
 		gain(base(type, streak, webbed), health);
 		if(webbed && type == CRIT && tick - lastTrapTick <= WEB_CRIT_TICKS)
 			gain(WEB_CRIT_BONUS, health);
+	}
+	
+	/** How long a streak lives after a hit of this type, its last one. */
+	public static int streakTicks(int type)
+	{
+		return switch(type)
+		{
+			case CRIT -> CRIT_STREAK_TICKS;
+			case SPRINT -> SPRINT_STREAK_TICKS;
+			default -> REGULAR_STREAK_TICKS;
+		};
 	}
 	
 	/**

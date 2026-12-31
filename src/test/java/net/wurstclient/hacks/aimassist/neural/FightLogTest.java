@@ -34,9 +34,7 @@ public class FightLogTest
 	{
 		UUID them = new UUID(1, 2);
 		write(dir, them, 300, 1);
-		List<FightLog.Fight> fights = FightLog.readAll(dir);
-		assertEquals(1, fights.size());
-		FightLog.Fight f = fights.get(0);
+		FightLog.Fight f = readOnly(dir);
 		assertEquals(them, f.opponent);
 		assertEquals("Some one", f.name);
 		assertEquals(1, f.result);
@@ -66,11 +64,10 @@ public class FightLogTest
 			log.ours(t, x, y, true, 0, 0);
 			log.theirs(t, x, y);
 		}
-		List<FightLog.Fight> fights = FightLog.readAll(dir);
-		assertEquals(1, fights.size());
+		FightLog.Fight f = readOnly(dir);
 		// flushed every 100 ticks
-		assertEquals(200, fights.get(0).ours.size());
-		assertEquals(0, fights.get(0).result);
+		assertEquals(200, f.ours.size());
+		assertEquals(0, f.result);
 		// (closed for @TempDir's cleanup)
 		log.end(0);
 	}
@@ -79,7 +76,37 @@ public class FightLogTest
 	public void aShortFightIsNotKept(@TempDir Path dir)
 	{
 		write(dir, new UUID(3, 4), 20, 0);
-		assertTrue(FightLog.readAll(dir).isEmpty());
+		assertTrue(FightLog.files(dir).isEmpty());
+	}
+	
+	/**
+	 * Two players, one of them with more moves than a copy is made from:
+	 * both are copied, and the sample stays within its limit.
+	 */
+	@Test
+	public void manyFightsAreSampledNotKept(@TempDir Path dir)
+	{
+		Path fights = dir.resolve("fights");
+		int ticks = ContinuousTrainer.SAMPLES_MAX / 2 + 1000;
+		for(int i = 0; i < 3; i++)
+			write(fights, new UUID(7, 8), ticks, 0, "A" + i);
+		write(fights, new UUID(9, 10), 600, 0, "B");
+		int[] sizes = {NeuralObservation.SIZE, 4, NeuralAction.OUTPUTS};
+		float[] theta = new float[NeuralNet.paramCount(sizes)];
+		float[] nudged =
+			ContinuousTrainer.learnFromFights(dir, sizes, theta, 1);
+		assertEquals(2, NeuralTrainer.REAL.size());
+		NeuralTrainer.REAL = List.of();
+		for(float w : nudged)
+			assertTrue(Float.isFinite(w));
+	}
+	
+	/** The only fight in the folder. */
+	private static FightLog.Fight readOnly(Path dir)
+	{
+		List<Path> files = FightLog.files(dir);
+		assertEquals(1, files.size());
+		return FightLog.read(files.get(0));
 	}
 	
 	@Test
@@ -128,8 +155,14 @@ public class FightLogTest
 	
 	private static void write(Path dir, UUID them, int ticks, int result)
 	{
+		write(dir, them, ticks, result, "Some one");
+	}
+	
+	private static void write(Path dir, UUID them, int ticks, int result,
+		String name)
+	{
 		FightLog log = new FightLog(dir);
-		log.begin(them, "Some one");
+		log.begin(them, name);
 		float[] x = new float[NeuralObservation.SIZE];
 		for(int t = 0; t < ticks; t++)
 		{

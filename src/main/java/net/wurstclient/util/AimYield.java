@@ -59,6 +59,7 @@ public final class AimYield
 	private long quietSinceMs = -1;
 	
 	private double gate = 1;
+	private boolean mayHesitate = true;
 	private boolean hasLastNeed;
 	private double lastNeedYaw;
 	private double needRate;
@@ -98,9 +99,16 @@ public final class AimYield
 			return pull * gate;
 		
 		updateDrag(mouseYaw, aimYaw, dt, nowMs);
-		boolean hesitate = updateDirection(needYaw, aimYaw, dt, nowMs);
+		boolean hesitate =
+			updateDirection(needYaw, aimYaw, dt, nowMs) && mayHesitate;
 		gate += ((hesitate ? 0 : 1) - gate) * ease(dt, HESITATE_TAU);
 		return pull * gate;
+	}
+	
+	/** Whether there's time to hesitate (yes until told otherwise). */
+	public void setMayHesitate(boolean mayHesitate)
+	{
+		this.mayHesitate = mayHesitate;
 	}
 	
 	/** Whether your mouse is dragging against the aim right now. */

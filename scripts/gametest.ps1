@@ -9,6 +9,7 @@ param(
 	[switch]$Mods,
 	[switch]$NoSweep,
 	[switch]$NoPerfMods,
+	[switch]$NoAnticheat,
 	[string]$Features,
 	[string]$Parts,
 	[switch]$Record,
@@ -26,6 +27,7 @@ gametest -nosweep          without the per-feature tests on them (~10 min less e
 gametest grim -features blink,criticals   only those features' tests (names contain)
 gametest aimassistcombo -parts fight,rematch   only those parts of a test
 gametest aimassistcombo -record   save fight screenshots for videos (slower)
+gametest mace -noanticheat don't build the anticheat servers (tests that join none)
 gametest -noperfmods       without the performance mods from .minecraft\mods
                            (screenshot templates are recorded with them)
 gametest -mods             with Sodium etc. installed
@@ -57,6 +59,10 @@ if($NoSweep)
 if($NoPerfMods)
 {
 	$gradleArgs += "-PnoPerfMods"
+}
+if($NoAnticheat)
+{
+	$gradleArgs += "-PnoAnticheat"
 }
 if($Features)
 {

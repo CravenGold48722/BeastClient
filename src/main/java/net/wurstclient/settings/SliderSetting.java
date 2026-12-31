@@ -37,6 +37,9 @@ public class SliderSetting extends Setting implements SliderLock
 	private double usableMin;
 	private double usableMax;
 	
+	private double specialValue = Double.NaN;
+	private int specialColor;
+	
 	public SliderSetting(String name, WText description, double value,
 		double minimum, double maximum, double increment, ValueDisplay display)
 	{
@@ -65,6 +68,24 @@ public class SliderSetting extends Setting implements SliderLock
 		double maximum, double increment, ValueDisplay display)
 	{
 		this(name, WText.empty(), value, minimum, maximum, increment, display);
+	}
+	
+	/**
+	 * Makes one value stand out from the numbers, like an "auto" at the end of
+	 * the slider: it's shown in this color. (Its name comes from
+	 * {@link ValueDisplay#withLabel}.)
+	 */
+	public final SliderSetting withSpecialValue(double value, int color)
+	{
+		specialValue = value;
+		specialColor = color;
+		return this;
+	}
+	
+	/** The color to show the current value in, or {@code normal}. */
+	public final int getValueColor(int normal)
+	{
+		return getValue() == specialValue ? specialColor : normal;
 	}
 	
 	@Override

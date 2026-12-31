@@ -134,6 +134,11 @@ def gameTestJvmFlags = ["-Xms512M", "-Xmx2G", "-XX:+UseG1GC",
 	"-XX:G1PeriodicGCInterval=10000", "-XX:MinHeapFreeRatio=10",
 	"-XX:MaxHeapFreeRatio=25", "-XX:ReservedCodeCacheSize=192M"]
 
+// The test client's default skin comes from its id, which comes from its name:
+// it keeps the one of its old name, so its arm looks like in the templates.
+def gameTestSkinId = UUID.nameUUIDFromBytes(
+		"OfflinePlayer:Wurst-Bot".getBytes("UTF-8")).toString().replace("-", "")
+
 loom {
 	accessWidenerPath = file("src/main/resources/wurst.accesswidener")
 
@@ -144,6 +149,7 @@ loom {
 			// 25: smaller objects), deduplicated strings, unused heap given
 			// back to Windows every 15 s.
 			gameTestJvmFlags.each { vmArg(it) }
+			programArg("--uuid=$gameTestSkinId")
 			vmArg("-Dfabric.client.gametest.disableNetworkSynchronizer=true")
 			vmArg("-Dwurst.test.templateDir=$screenshotTemplateDir")
 			if (onlyTests)
@@ -177,6 +183,7 @@ loom {
 			if (updateScreenshots)
 				vmArg("-Dwurst.test.updateTemplates=true")
 			programArg("--username=Beast-Bot")
+			programArg("--uuid=$gameTestSkinId")
 		}
 	}
 }

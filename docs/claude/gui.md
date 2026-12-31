@@ -16,6 +16,8 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
   hairline, enabled = dark red row (`SELECTED_TINT`) + gradient bar on the left; checkboxes are
   square-cornered switches with a square knob (`ClickGuiIcons.drawSwitch`), sliders a slim track
   filled with the wave up to a white knob (`getKnobColor`'s green/blue is no longer drawn).
+  A slider value with a meaning of its own ("auto") gets its own text color in all three GUIs:
+  `SliderSetting.withSpecialValue(value, color)`.
   Inspiration was the CevAPI fork's "modern" ClickGUI (`../UI+Feature_Inpirations`) - ideas only,
   no code copied.
   **Important** (that fork's "Favorites"): middle-click a hack -> golden shield

@@ -7,6 +7,8 @@
  */
 package net.wurstclient.util;
 
+import java.util.function.DoubleUnaryOperator;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -134,6 +136,8 @@ public final class CameraAim
 	private final AimYield yield = new AimYield();
 	/** How far {@link #assistYaw} itself turned the camera last frame. */
 	private float lastAssistStep;
+	/** Hesitating (up to 0.4 s) and catching up again, seconds. */
+	public static final double TIME_TO_HESITATE = 0.8;
 	
 	/**
 	 * An aim assist with a hand on the mouse, sideways only (MaceAssist;
@@ -141,18 +145,23 @@ public final class CameraAim
 	 * ... smooth, EXTREMELY human, and easy to pull away from"): the turn is
 	 * {@link HumanAim#pidStep}, the one measured from that video for
 	 * AimAssist (a 45 degree return at ~11 degrees a frame, then half of
-	 * what's left per frame, no overshoot), at
-	 * {@code max(340, 8 x degrees left)} degrees/s up to {@code maxSpeed} -
-	 * and it gives way: drag the mouse against it and it lets go almost
-	 * completely until you stop, hesitates when the target changes direction
-	 * (see {@link AimYield}). The pitch stays the player's.
+	 * what's left per frame, no overshoot), at {@code topSpeed} - and it gives
+	 * way: drag the mouse against it and it lets go almost completely until
+	 * you stop, hesitates when the target changes direction (see
+	 * {@link AimYield}). The pitch stays the player's.
 	 *
 	 * @param tolerance
 	 *            how far (degrees) the yaw can be from the aim point and still
 	 *            be on the target
+	 * @param topSpeed
+	 *            degrees left -> the fastest it may turn, degrees per second
+	 * @param secondsLeft
+	 *            until it has to be on the target: short of time, it reacts
+	 *            sooner and doesn't hesitate. Infinite = no hurry.
 	 */
 	public void assistYaw(Entity target, Vec3 tickAimPoint, float partialTicks,
-		double tolerance, boolean humanize, double maxSpeed)
+		double tolerance, boolean humanize, DoubleUnaryOperator topSpeed,
+		double secondsLeft)
 	{
 		Vec3 offset = EntityUtils.getLerpedPos(target, partialTicks)
 			.subtract(target.position());
@@ -176,6 +185,8 @@ public final class CameraAim
 		float dt = aim.takeDt(now);
 		aim.updateTracking(track[0], 0, dt);
 		
+		aim.hurryReaction(now, secondsLeft);
+		yield.setMayHesitate(secondsLeft > TIME_TO_HESITATE);
 		double gain = yield.update(mouseYaw, lastAssistStep, needed.yaw(), dt,
 			now / 1_000_000L);
 		// nothing built up while you held it off
@@ -186,7 +197,7 @@ public final class CameraAim
 		float before = aim.getYaw();
 		double left = Math.abs(Mth.wrapDegrees(needed.yaw() - before));
 		aim.pidStep(needed.yaw(), aim.getPitch(), dt, now,
-			Math.min(maxSpeed, Math.max(340, 8 * left)), tolerance, humanize);
+			topSpeed.applyAsDouble(left), tolerance, humanize);
 		lastAssistStep = Mth.wrapDegrees(aim.getYaw() - before);
 		
 		// the pitch exactly as the player left it

@@ -432,7 +432,7 @@ public final class AnticheatTest
 		runWurstCommand(context, "t MaceAssist off");
 		runWurstCommand(context, "setcheckbox MaceAssist Mace_trigger_bot off");
 		runWurstCommand(context, "setcheckbox MaceAssist Mace_aim_assist off");
-		runWurstCommand(context, "setslider MaceAssist Aim_speed 15");
+		runWurstCommand(context, "setslider MaceAssist Aim_speed 0");
 		return huskDamage();
 	}
 	

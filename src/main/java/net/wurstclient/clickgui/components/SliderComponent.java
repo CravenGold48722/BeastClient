@@ -150,7 +150,8 @@ public final class SliderComponent extends Component
 		if(grayedOut)
 			knobColor = 0xFF5A5A5E;
 		else
-			knobColor = hSlider ? 0xFFFFFFFF : BeastColors.TEXT;
+			knobColor =
+				hSlider ? 0xFFFFFFFF : setting.getValueColor(BeastColors.TEXT);
 		RenderUtils.fill2D(context, xk - 2, y4 - 2, xk + 2, y5 + 2, knobColor);
 		RenderUtils.drawBorder2D(context, xk - 2, y4 - 2, xk + 2, y5 + 2,
 			0x80101010);
@@ -160,8 +161,13 @@ public final class SliderComponent extends Component
 		String value = setting.getValueString();
 		int valueWidth = TR.width(value);
 		ClickGui.drawAccentText(context, TR, name, x1 + 2, y1 + 2);
-		ClickGui.drawAccentText(context, TR, value, x2 - valueWidth - 2,
-			y1 + 2);
+		int valueColor = setting.getValueColor(0);
+		if(valueColor != 0)
+			context.text(TR, value, x2 - valueWidth - 2, y1 + 2, valueColor,
+				false);
+		else
+			ClickGui.drawAccentText(context, TR, value, x2 - valueWidth - 2,
+				y1 + 2);
 	}
 	
 	private String getTextTooltip()

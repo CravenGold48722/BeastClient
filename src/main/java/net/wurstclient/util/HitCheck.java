@@ -114,7 +114,8 @@ public enum HitCheck
 		return rayHits(eyesAfterMove, now, box, reach);
 	}
 	
-	private static boolean rayHits(Vec3 eyes, Rotation rotation, AABB box,
+	/** Whether a look from there hits the box, with no block in between. */
+	public static boolean rayHits(Vec3 eyes, Rotation rotation, AABB box,
 		double reach)
 	{
 		if(box.contains(eyes))

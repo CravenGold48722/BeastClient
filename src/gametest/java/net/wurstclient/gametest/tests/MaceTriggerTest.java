@@ -20,11 +20,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Items;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.monster.zombie.Husk;
+import net.minecraft.world.entity.projectile.hurtingprojectile.windcharge.WindCharge;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -66,8 +69,8 @@ public final class MaceTriggerTest extends SingleplayerTest
 	protected void runImpl()
 	{
 		// (user, 2026-10-17: the pearl catch test first - gametest mace
-		// -parts catch runs it alone). -parts picks any of catch, riptide,
-		// heavy, cobweb, stun, chain; without it, all of them in this order.
+		// -parts catch runs it alone). -parts picks any of the parts below;
+		// without it, all of them in this order.
 		String parts = System.getProperty("wurst.test.parts");
 		if(part(parts, "catch"))
 			testPearlCatchHeight();
@@ -101,6 +104,500 @@ public final class MaceTriggerTest extends SingleplayerTest
 			measureAngleCatch();
 		if(part(parts, "chain"))
 			testPearlChain();
+		if(part(parts, "windjump"))
+			testWindChargeJump();
+		if(part(parts, "autoaim"))
+			testAutoAimSpeed();
+		if(part(parts, "dash"))
+		{
+			testDashChain("diamond_spear[enchantments={lunge:3}]");
+			testDashChain("stick");
+			testSpearMaceChain();
+		}
+		if(part(parts, "dtap"))
+		{
+			// {blocks up, ticks into the fall the spear goes up}: slow, fast,
+			// close to the fastest fall there is, and a spear raised too late
+			// to be charged (a plain smash, which only pops the totem)
+			testDTap(25, 1, true);
+			testDTap(60, 1, true);
+			testDTap(150, 1, true);
+			testDTap(25, 18, false);
+		}
+		// (measurement only - not part of a normal run)
+		if(parts != null && parts.contains("resetmeasure"))
+			measureWindReset();
+	}
+	
+	/**
+	 * Corzen01's d-tap (#9): a real right-button hold with a diamond spear
+	 * in a fall onto a husk holding a totem. The spear has to pop the totem
+	 * and the mace kill it before you land, with the attack never in the tick
+	 * the spear is let go of (vanilla takes none there).
+	 */
+	private void testDTap(int height, int raiseAfter, boolean kills)
+	{
+		logger.info(
+			"Testing MaceAssist d-tap from {} up, spear up after {}" + " ticks",
+			height, raiseAfter);
+		BlockPos ground =
+			context.computeOnClient(mc -> mc.player.blockPosition());
+		BlockPos target = ground.offset(6, 0, -6);
+		Vec3 spot = Vec3.atBottomCenterOf(target);
+		AABB area = new AABB(target).inflate(5);
+		try
+		{
+			clearInventory();
+			runCommand("gamemode survival");
+			runCommand("effect give @s resistance 60 4 true");
+			runCommand("item replace entity @s hotbar.0 with diamond_spear");
+			runCommand("item replace entity @s hotbar.7 with "
+				+ "mace[enchantments={density:5}]");
+			context
+				.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
+			runCommand(String.format(Locale.ROOT,
+				"summon husk %.1f %d %.1f {NoAI:1b,Silent:1b,"
+					+ "PersistenceRequired:1b,equipment:{offhand:"
+					+ "{id:\"minecraft:totem_of_undying\",count:1}}}",
+				spot.x, target.getY(), spot.z));
+			runWurstCommand("setcheckbox MaceAssist D-tap on");
+			runWurstCommand("t MaceAssist on");
+			context.waitTicks(10);
+			
+			PacketTrace.start();
+			PacketTrace.takeSent();
+			runCommand(String.format(Locale.ROOT, "tp @s %.1f %d %.1f 180 88",
+				spot.x, target.getY() + height, spot.z + 0.2));
+			context.waitFor(mc -> !mc.player.onGround(), 20);
+			context.waitTicks(raiseAfter);
+			input.holdMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+			context.waitFor(mc -> mc.player.onGround(), 400);
+			context.waitTicks(3);
+			input.releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+			
+			String wire = summarize(PacketTrace.takeSent());
+			String husk = server.computeOnServer(s -> s.overworld()
+				.getEntitiesOfClass(Husk.class, area, Husk::isAlive).stream()
+				.findFirst()
+				.map(h -> h.getHealth() + " health, "
+					+ (h.getOffhandItem().isEmpty() ? "no totem" : "totem"))
+				.orElse("dead"));
+			int slot = context.computeOnClient(
+				mc -> mc.player.getInventory().getSelectedSlot());
+			logger.info("D-tap from {} up: husk {}, held slot {}, sent: {}",
+				height, husk, slot, wire.replaceAll("(\\| )+(?=\\|)", ""));
+			
+			if(!wire.contains("S7 R | A"))
+				throw new RuntimeException("Not mace key and release, then the"
+					+ " hit a tick later: " + wire);
+			if(kills != husk.equals("dead") || husk.contains(", totem"))
+				throw new RuntimeException("The husk is " + husk);
+			if(slot != 0)
+				throw new RuntimeException("Left holding slot " + slot);
+			
+		}finally
+		{
+			input.releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+			PacketTrace.stop();
+			runWurstCommand("setcheckbox MaceAssist D-tap off");
+			runCommand("gamemode creative");
+			runCommand("effect clear @s");
+			cleanUp(ground);
+		}
+	}
+	
+	/**
+	 * What a wind charge thrown straight down does when you meet it again in
+	 * the air (Corzen01 #16): thrown in a long fall - and while still flying
+	 * up at 2.2 blocks per tick, faster than the charge flies down.
+	 */
+	private void measureWindReset()
+	{
+		BlockPos ground =
+			context.computeOnClient(mc -> mc.player.blockPosition());
+		try
+		{
+			for(double startSpeed : new double[]{0, 2.2})
+			{
+				clearInventory();
+				runCommand("item replace entity @s hotbar.0 with wind_charge");
+				context.runOnClient(
+					mc -> mc.player.getInventory().setSelectedSlot(0));
+				runCommand(String.format(Locale.ROOT, "tp @s ~ %d ~ 180 90",
+					ground.getY() + 150));
+				context.waitFor(mc -> !mc.player.onGround(), 20);
+				context.runOnClient(
+					mc -> mc.player.setDeltaMovement(0, startSpeed, 0));
+				context.waitTicks(2);
+				input.pressMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+				StringBuilder log = new StringBuilder();
+				for(int t = 0; t < 60; t++)
+				{
+					context.waitTick();
+					double vy = context
+						.computeOnClient(mc -> mc.player.getDeltaMovement().y);
+					double below = server.computeOnServer(s -> {
+						ServerPlayer p =
+							s.getPlayerList().getPlayers().getFirst();
+						return s.overworld()
+							.getEntitiesOfClass(WindCharge.class,
+								p.getBoundingBox().inflate(100), w -> true)
+							.stream().findFirst().map(w -> p.getY() - w.getY())
+							.orElse(Double.NaN);
+					});
+					log.append(
+						String.format(Locale.ROOT, " %.2f(%.1f)", vy, below));
+				}
+				logger.info("Wind reset, starting at {} up: speed (blocks the"
+					+ " charge is below you):{}", startSpeed, log);
+			}
+		}finally
+		{
+			cleanUp(ground);
+		}
+	}
+	
+	/**
+	 * Corzen01's dash chain (#17): left click held during a 30-block fall
+	 * with a Lunge III spear has to dash over and over, and end on the item
+	 * it started with. Starting with a stick, Lunge swapping makes the first
+	 * dash. In between, the wind charge in slot 5 has to be in hand - with
+	 * the spear held, the fall is only long enough for a second dash.
+	 */
+	private void testDashChain(String startItem)
+	{
+		logger.info("Testing MaceAssist dash chain, holding {}", startItem);
+		BlockPos ground =
+			context.computeOnClient(mc -> mc.player.blockPosition());
+		try
+		{
+			clearInventory();
+			runCommand("item replace entity @s hotbar.0 with " + startItem);
+			runCommand("item replace entity @s hotbar.3 with "
+				+ "diamond_spear[enchantments={lunge:3}]");
+			runCommand("item replace entity @s hotbar.5 with wind_charge 16");
+			context
+				.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
+			runWurstCommand("setcheckbox MaceAssist Lunge_swapping on");
+			runWurstCommand("setcheckbox MaceAssist Dash_chain on");
+			runWurstCommand("t MaceAssist on");
+			context.waitTicks(25);
+			
+			PacketTrace.start();
+			PacketTrace.takeSent();
+			runCommand(String.format(Locale.ROOT, "tp @s ~ %d ~ 180 0",
+				ground.getY() + 30));
+			context.waitFor(mc -> !mc.player.onGround(), 20);
+			double startZ = context.computeOnClient(mc -> mc.player.getZ());
+			input.holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+			StringBuilder speeds = new StringBuilder();
+			for(int t = 0; t < 60
+				&& context.computeOnClient(mc -> !mc.player.onGround()); t++)
+			{
+				double speed = context.computeOnClient(
+					mc -> mc.player.getDeltaMovement().horizontalDistance());
+				speeds.append(String.format(Locale.ROOT, " %.2f", speed));
+				context.waitTick();
+			}
+			context.waitTicks(3);
+			input.releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+			double flown =
+				startZ - context.computeOnClient(mc -> mc.player.getZ());
+			String wire = summarize(PacketTrace.takeSent());
+			int slot = context.computeOnClient(
+				mc -> mc.player.getInventory().getSelectedSlot());
+			int dashes = wire.split("D", -1).length - 1;
+			logger.info(
+				"Dash chain: {} dashes in a 30-block fall, {} blocks north,"
+					+ " held slot {}, sent: {}, speeds:{}",
+				dashes, Math.round(flown), slot, wire, speeds);
+			
+			if(dashes < 3)
+				throw new RuntimeException("Only " + dashes + " dashes");
+			// (one Lunge III dash is 15 blocks)
+			if(flown < 25)
+				throw new RuntimeException(
+					"The server didn't accept them: " + flown + " blocks");
+			if(slot != 0)
+				throw new RuntimeException("Left holding slot " + slot);
+			
+		}finally
+		{
+			input.releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+			PacketTrace.stop();
+			runWurstCommand("setcheckbox MaceAssist Lunge_swapping off");
+			runWurstCommand("setcheckbox MaceAssist Dash_chain off");
+			cleanUp(ground);
+		}
+	}
+	
+	/**
+	 * Corzen01's spear-mace chain (#8): a Wind Burst smash on one husk, then
+	 * a dash to a second one 7 blocks further and a smash on that - with a
+	 * sword in hand, the trigger bot hitting and the view 25 degrees off.
+	 */
+	private void testSpearMaceChain()
+	{
+		logger.info("Testing MaceAssist spear-mace chain");
+		BlockPos ground =
+			context.computeOnClient(mc -> mc.player.blockPosition());
+		BlockPos first = ground.offset(6, 0, -6);
+		BlockPos second = first.north(7);
+		try
+		{
+			setUp(Vec3.atBottomCenterOf(first), first);
+			setUp(Vec3.atBottomCenterOf(second), second);
+			clearInventory();
+			runCommand("item replace entity @s hotbar.0 with diamond_sword");
+			runCommand("item replace entity @s hotbar.3 with "
+				+ "diamond_spear[enchantments={lunge:3}]");
+			runCommand("item replace entity @s hotbar.5 with wind_charge 16");
+			runCommand("item replace entity @s hotbar.7 with "
+				+ "mace[enchantments={wind_burst:1}]");
+			runWurstCommand("setcheckbox MaceAssist Attribute_swapping on");
+			runWurstCommand("setcheckbox MaceAssist Spear-mace_chain on");
+			context.waitTicks(10);
+			
+			PacketTrace.start();
+			PacketTrace.takeSent();
+			Vec3 above = Vec3.atBottomCenterOf(first);
+			runCommand(String.format(Locale.ROOT, "tp @s %.1f %d %.1f 205 55",
+				above.x, first.getY() + 12, above.z + 1.2));
+			context.waitFor(mc -> !mc.player.onGround(), 20);
+			StringBuilder path = new StringBuilder();
+			for(int t = 0; t < 120
+				&& context.computeOnClient(mc -> !mc.player.onGround()); t++)
+			{
+				Vec3 pos = context.computeOnClient(mc -> mc.player.position());
+				float yaw = context.computeOnClient(mc -> mc.player.getYRot());
+				path.append(String.format(Locale.ROOT, " [%.1f %.1f %.0f]",
+					pos.z - second.getZ() - 0.5, pos.y - second.getY(), yaw));
+				context.waitTick();
+			}
+			context.waitTicks(3);
+			String wire = summarize(PacketTrace.takeSent());
+			int slot = context.computeOnClient(
+				mc -> mc.player.getInventory().getSelectedSlot());
+			float firstHit = HEALTH - getHealth(first, 2);
+			float secondHit = HEALTH - getHealth(second, 2);
+			logger.info(
+				"Spear-mace chain: {} and {} damage, held slot {}, sent: {},"
+					+ " path [blocks before it, height, yaw]:{}",
+				firstHit, secondHit, slot, wire, path);
+			
+			if(firstHit < 10 || !wire.contains("D"))
+				throw new RuntimeException("No smash and dash: " + wire);
+			if(secondHit < 10)
+				throw new RuntimeException("No smash after the dash");
+			if(slot != 0)
+				throw new RuntimeException("Left holding slot " + slot);
+			
+		}finally
+		{
+			PacketTrace.stop();
+			runWurstCommand("setcheckbox MaceAssist Spear-mace_chain off");
+			cleanUp(ground);
+		}
+	}
+	
+	/**
+	 * Wind charges thrown at the feet with a real right click: with "Wind
+	 * charge jump" the jump has to go out in the tick that adds the most -
+	 * straight down 11-12 blocks instead of 6, without a second key press.
+	 */
+	private void testWindChargeJump()
+	{
+		logger.info("Testing MaceAssist wind charge jump");
+		BlockPos ground =
+			context.computeOnClient(mc -> mc.player.blockPosition());
+		Vec3 home = Vec3.atBottomCenterOf(ground);
+		
+		try
+		{
+			runWurstCommand("t MaceAssist on");
+			for(Object[] variant : new Object[][]{{90, false, 11.5},
+				{80, false, 9.0}, {75, false, 9.0}, {90, true, 9.0}})
+			{
+				int pitch = (int)variant[0];
+				boolean sneak = (boolean)variant[1];
+				double least = (double)variant[2];
+				
+				runWurstCommand("setcheckbox MaceAssist Wind_charge_jump off");
+				double without = throwAtFeet(home, pitch, sneak);
+				runWurstCommand("setcheckbox MaceAssist Wind_charge_jump on");
+				double with = throwAtFeet(home, pitch, sneak);
+				
+				logger.info(
+					"Wind charge {} deg down{}: {} blocks up, {} with the jump",
+					pitch, sneak ? ", sneaking" : "",
+					String.format(Locale.ROOT, "%.1f", without),
+					String.format(Locale.ROOT, "%.1f", with));
+				if(with < least || with < without)
+					throw new RuntimeException("The jump missed its tick at "
+						+ pitch + " degrees" + (sneak ? ", sneaking" : ""));
+			}
+			
+			// not one at a wall or far ahead: no jump
+			double ahead = throwAtFeet(home, 20, false);
+			logger.info("Wind charge 20 deg down: {} blocks up",
+				String.format(Locale.ROOT, "%.1f", ahead));
+			if(ahead > 0.1)
+				throw new RuntimeException("Jumped for a throw far ahead");
+			
+		}finally
+		{
+			cleanUp(ground);
+		}
+	}
+	
+	/** One wind charge from home at this pitch: the highest point. */
+	private double throwAtFeet(Vec3 home, int pitch, boolean sneak)
+	{
+		runCommand("gamemode survival");
+		runCommand("effect give @s resistance 60 4 true");
+		clearInventory();
+		runCommand("item replace entity @s hotbar.5 with wind_charge 64");
+		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(5));
+		runCommand(String.format(Locale.ROOT, "tp @s %.3f %.3f %.3f 180 %d",
+			home.x, home.y, home.z, pitch));
+		if(sneak)
+			input.holdKey(GLFW.GLFW_KEY_LEFT_SHIFT);
+		// (the wind charge cooldown from the last one, 10 ticks)
+		context.waitTicks(15);
+		
+		input.pressMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		double best = 0;
+		StringBuilder path = new StringBuilder();
+		for(int t = 0; t < 70; t++)
+		{
+			context.waitTick();
+			double up =
+				context.computeOnClient(mc -> mc.player.getY()) - home.y;
+			best = Math.max(best, up);
+			if(t < 8)
+				path.append(String.format(Locale.ROOT, " %.2f", up));
+		}
+		logger.info("  first ticks:{}", path);
+		if(sneak)
+			input.releaseKey(GLFW.GLFW_KEY_LEFT_SHIFT);
+		context.waitFor(mc -> mc.player.onGround(), 200);
+		runCommand("gamemode creative");
+		runCommand("effect clear @s");
+		return best;
+	}
+	
+	/**
+	 * Mace drops with the "auto" aim speed, from low and high, facing well
+	 * away from the target; and onto one that's in the air as well, lands
+	 * first and runs off. The mace has to land every time, and the turn may
+	 * not be faster than it has to.
+	 */
+	private void testAutoAimSpeed()
+	{
+		logger.info("Testing MaceAssist auto aim speed");
+		BlockPos ground =
+			context.computeOnClient(mc -> mc.player.blockPosition());
+		BlockPos target = ground.offset(6, 0, -6);
+		Vec3 spot = Vec3.atBottomCenterOf(target);
+		
+		try
+		{
+			setUp(spot, target);
+			runWurstCommand("setslider MaceAssist Aim_speed 0");
+			
+			// {height, degrees off, lands first and runs}
+			for(int[] drop : new int[][]{{10, 90, 0}, {14, 150, 0},
+				{30, 170, 0}, {14, 90, 1}, {30, 150, 1}})
+			{
+				boolean runs = drop[2] == 1;
+				moveTarget(spot);
+				runCommand(
+					"execute as @e[type=husk] run data merge entity @s {Health:"
+						+ HEALTH + "f}");
+				float before = getTargetHealth(target);
+				// 1.5 blocks east of it: looking west (90) is right at it
+				runCommand(String.format(Locale.ROOT,
+					"tp @s %.1f %d %.1f %d 37", spot.x + 1.5,
+					target.getY() + drop[0], spot.z, 90 + drop[1]));
+				context.waitFor(mc -> !mc.player.onGround(), 20);
+				
+				double fastest = 0;
+				float yaw = context.computeOnClient(mc -> mc.player.getYRot());
+				StringBuilder turn = new StringBuilder();
+				double ran = 0;
+				for(int t = 0; t < 100; t++)
+				{
+					double up = context.computeOnClient(mc -> mc.player.getY())
+						- target.getY();
+					if(runs)
+					{
+						// it's down when you still have 9 blocks to fall, and
+						// sprints off sideways
+						if(up < 9)
+							ran += 0.28;
+						moveTarget(spot.add(0, Math.max(0, (up - 9) / 4), ran));
+					}
+					context.waitTick();
+					float newYaw =
+						context.computeOnClient(mc -> mc.player.getYRot());
+					double step = Math.abs(newYaw - yaw);
+					yaw = newYaw;
+					fastest = Math.max(fastest, step * 20);
+					// how far beside its middle you look, blocks (it's 0.6
+					// wide)
+					double beside = context.computeOnClient(mc -> {
+						Husk husk = mc.level
+							.getEntitiesOfClass(Husk.class,
+								mc.player.getBoundingBox().inflate(40))
+							.getFirst();
+						double toYaw = Math.toDegrees(
+							Math.atan2(husk.getZ() - mc.player.getZ(),
+								husk.getX() - mc.player.getX()))
+							- 90;
+						return Math.hypot(husk.getX() - mc.player.getX(),
+							husk.getZ() - mc.player.getZ())
+							* Math.sin(
+								Math.toRadians(mc.player.getYRot() - toYaw));
+					});
+					turn.append(String.format(Locale.ROOT, " %.0f", step));
+					if(runs && up < 8)
+						turn.append(String.format(Locale.ROOT,
+							"(%.1f up, %.2f)", up, beside));
+					if(context.computeOnClient(mc -> mc.player.onGround()))
+						break;
+				}
+				context.waitTicks(3);
+				
+				float dealt = before - getTargetHealth(target);
+				logger.info(
+					"Auto aim: {} up, {} off{}: {} damage, at most {} deg/s;"
+						+ " per tick:{}",
+					drop[0], drop[1], runs ? ", it lands first and runs" : "",
+					dealt, Math.round(fastest), turn);
+				if(dealt < 10)
+					throw new RuntimeException("No mace smash from " + drop[0]
+						+ " up, " + drop[1] + " degrees off");
+				context.waitTicks(15);
+			}
+			
+		}finally
+		{
+			cleanUp(ground);
+		}
+	}
+	
+	/** Puts the husk there, the way its own movement would arrive. */
+	private void moveTarget(Vec3 pos)
+	{
+		server
+			.runOnServer(
+				s -> s.overworld()
+					.getEntitiesOfClass(Husk.class,
+						new AABB(pos, pos).inflate(20), h -> true)
+					.forEach(h -> {
+						h.setPos(pos);
+						h.setOnGround(pos.y == Math.floor(pos.y));
+					}));
 	}
 	
 	/**
@@ -598,6 +1095,12 @@ public final class MaceTriggerTest extends SingleplayerTest
 				sb.append('S').append(c.getSlot()).append(' ');
 			else if(p instanceof ServerboundAttackPacket)
 				sb.append("A ");
+			else if(p instanceof ServerboundPlayerActionPacket a
+				&& a.getAction() == ServerboundPlayerActionPacket.Action.STAB)
+				sb.append("D ");
+			else if(p instanceof ServerboundPlayerActionPacket a && a
+				.getAction() == ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM)
+				sb.append("R ");
 			else if(p instanceof ServerboundClientTickEndPacket)
 				sb.append("| ");
 		}
@@ -989,8 +1492,14 @@ public final class MaceTriggerTest extends SingleplayerTest
 	
 	private float getTargetHealth(BlockPos target)
 	{
+		// (there's only one, and it may have run off)
+		return getHealth(target, 20);
+	}
+	
+	private float getHealth(BlockPos target, double radius)
+	{
 		return server.computeOnServer(s -> {
-			AABB area = new AABB(target).inflate(3);
+			AABB area = new AABB(target).inflate(radius);
 			return s.overworld().getEntitiesOfClass(Husk.class, area, h -> true)
 				.stream().findFirst().map(Husk::getHealth).orElse(HEALTH);
 		});
@@ -999,7 +1508,7 @@ public final class MaceTriggerTest extends SingleplayerTest
 	private void cleanUp(BlockPos ground)
 	{
 		runWurstCommand("t MaceAssist off");
-		runWurstCommand("setslider MaceAssist Aim_speed 15");
+		runWurstCommand("setslider MaceAssist Aim_speed 0");
 		runWurstCommand("setcheckbox MaceAssist Mace_trigger_bot off");
 		runWurstCommand("setcheckbox MaceAssist Mace_aim_assist off");
 		runCommand("kill @e[type=husk]");

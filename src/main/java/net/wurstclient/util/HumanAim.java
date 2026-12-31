@@ -239,6 +239,16 @@ public final class HumanAim
 	}
 	
 	/**
+	 * Someone in a hurry reacts sooner: what's left of the reaction delay
+	 * takes at most a fifth of the time there is for the turn.
+	 */
+	public void hurryReaction(long now, double secondsLeft)
+	{
+		reactionEndNs = Math.min(reactionEndNs,
+			now + (long)(Math.min(secondsLeft, 10) * 0.2e9));
+	}
+	
+	/**
 	 * Leaves the aim where the camera is, the hand at rest, without starting
 	 * a new turn: the next step carries on from here with no reaction delay.
 	 * For frames in which the aim deliberately doesn't move (the crosshair is

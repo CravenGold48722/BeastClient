@@ -1554,7 +1554,7 @@ public final class XpGuiScreen extends Screen
 			String value = slider.getValueString();
 			int valueW = minecraft.font.width(value);
 			context.text(minecraft.font, value, x + width - valueW - 6,
-				y + (height - 8) / 2, 0xFF234B7E, false);
+				y + (height - 8) / 2, slider.getValueColor(0xFF234B7E), false);
 			return;
 		}
 		

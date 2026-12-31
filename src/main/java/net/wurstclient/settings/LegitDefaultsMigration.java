@@ -76,7 +76,11 @@ public enum LegitDefaultsMigration
 		// SafeWalk: a real sneak at edges (stopping at them without sneaking
 		// is Grim Simulation)
 		new Batch("legit-defaults-v6",
-			new String[][]{{"SafeWalk", "Sneak at edges", "false"}})};
+			new String[][]{{"SafeWalk", "Sneak at edges", "false"}}),
+		
+		// MaceAssist: the aim speed adjusts itself ("auto")
+		new Batch("legit-defaults-v7",
+			new String[][]{{"MaceAssist", "Aim speed", "15.0"}})};
 	
 	public static void run(Path wurstFolder,
 		Function<String, Feature> featureByName)

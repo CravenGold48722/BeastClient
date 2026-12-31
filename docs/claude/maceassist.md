@@ -243,14 +243,90 @@ Throw an ender pearl with a target within 12° of the crosshair and up to 24 blo
   husk is frozen, so no launch) on a floor (the test world has none there). It passed 2026-11-11:
   1 wind charge and 1 pearl, the husk launched 8.8 up, and you got within 0.5 of it at 8.9 up.
 
+## Wind charge jump (`maceassist/WindJump`, user 2026-12-31, checkbox on by default)
+
+Throw a wind charge at your feet and the jump goes out in the one tick that adds the most height.
+From the bytecode: `jumpFromGround` sets `max(0.42, vy)` (**replaces** the speed), the blast is
+**added** to it. So the jump has to come before the blast, as late as possible:
+
+| Jump | Straight down, flat ground |
+|---|---|
+| none, or after the blast | 6.1 blocks up |
+| 1 tick before (what it does) | 11.5-12.1 |
+| 2 ticks before | 9.1-11.3 |
+| 3 ticks before | 7-10.4 |
+
+- **When the blast comes:** the charge leaves your eyes at 1.5 blocks/tick and hits in its 2nd
+  server tick (sneaking: the 1st). Its spawn packet comes one server tick before the knockback,
+  whatever the ping, so the jump goes into the first client tick after that packet. Sneaking there's
+  no such warning: the delay of the throws before is used instead (53% exact, else a tick early).
+- Don't jump a little early "to be safe" while the spawn packet isn't in: that made 15% of the jumps
+  a tick early. Now 92% are exact (`WindJumpTest`, with ping and jitter).
+- It uses real time, not `GameClock`: packets arrive in real time.
+- Only for a blast that throws you up at least as fast as a jump (up to ~1.3 blocks from your feet).
+- **Gametest `-parts windjump`:** 90° 6.1 -> 11.5, 75° 4.4 -> 9.2, sneaking 6.1 -> 9.1-11.3, and no
+  jump for a throw 20° down.
+
+## Auto aim speed (`maceassist/AutoAimSpeed`, user 2026-12-31, Aim speed 0 = "auto", the default)
+
+The slider's lowest value is "auto" (drawn in blue, `SliderSetting.withSpecialValue`). The top speed
+is worked out every frame: calm (4.5 x the degrees left, 160-500°/s), up to 1.6 times that to be on
+the target when you come into reach or it lands, and as fast as needed (at most 1200°/s) to be on it
+0.15 s before **you** land.
+- With more than 0.8 s left it hesitates like the fixed speed does when a target reverses; with less
+  it doesn't (`AimYield.setMayHesitate`) and reacts faster (`HumanAim.hurryReaction`).
+- **Half a tick of lead** (at most 0.15 blocks): `HitCheck` wants the rotation sent last tick on the
+  hitbox as well as this one, and a sprinting target next to you moves 10° in between.
+- `AutoAimSpeedTest`: on target before the ground from 10+ blocks up, up to 90° off, 100% of the
+  time (a fixed 635°/s: 60-67% on strafing targets, because it hesitates); 170° off 83-90%.
+- **Gametest `-parts autoaim`:** real drops from 10-30 up, 90-170° off, two of them onto a target
+  that lands first and sprints off. The test client draws one frame per tick, so the aim there is up
+  to a tick behind - harder than in a real game.
+
+## Dash chain and spear-mace chain (`maceassist/DashChain`, Corzen01 #17 and #8, both off by default)
+
+- **Lunge from the files** (`lunge.json`, `ApplyEntityImpulse`): a stab pushes you 0.458 x level
+  blocks/tick along your look, sideways only, so x cos(pitch): look level for a long dash, down for a
+  short one. Lunge III level = 15 blocks in all (x0.91 per tick). It leaves your fall speed alone.
+  Nothing below 7 food, on the ground doesn't matter to vanilla (it does here), not gliding, riding
+  or in water.
+- **The low-cooldown item:** a stab needs a full attack charge, and the charge counts at the speed of
+  the item in hand while it built up: ~20 ticks with a spear, 5 with a wind charge. So the spear is
+  only in hand for the stab's tick: `S3 D | S5 | | | | | | S3 D` - a dash every 7 ticks.
+- **Dash chain:** hold left click after a dash in the air (your own, or Lunge swapping's). Letting go,
+  landing or picking another item ends it, on the slot you started with.
+- **Spear-mace chain:** after a mace smash in the air it takes the target nearest your crosshair
+  (45°, sideways) that only a dash gets you to (`DashChain.arrives`: right over it, low enough to
+  hit, 1.5+ blocks into the fall), dashes in the tick that lands you there with the look you have,
+  and gives the weapon back at once. In practice that takes a Wind Burst mace or a lower target: a
+  smash leaves you ~3 blocks up, too low to dash to one at the same height.
+- The first ticks after a smash or a dash it decides nothing: their push arrives a ping later.
+- **Gametest `-parts dash`:** 5 dashes in a 30-block fall (55 blocks), from a spear and from a stick;
+  a Wind Burst smash, a 7-block dash and a second smash (45 and 71 damage), sword back in hand.
+
+## D-tap (`maceassist/DTap`, Corzen01 #9, off by default)
+
+Hold right click with a spear in a fall: the spear pops the totem, the mace kills.
+- **The spear hits by itself** (`KineticWeapon.damageEntities`), on the server, once per tick, along
+  the look it knows: from 2 to 4.5 blocks **plus the blocks you moved that tick**. So it always hits
+  before the mace is in reach, however fast you fall. It needs its delay (0.4-0.75 s held) and speed.
+- `S7 R | A`: the mace key and letting go in one tick (vanilla's own order in `handleKeybinds`), the
+  hit in the next, since vanilla takes no attack in the tick you let go. From there it runs as a
+  stun slam (`StunSlamPlan`) that opened with a spear.
+- `keyUse` is put up, as if you had let go: otherwise vanilla would right-click with the mace.
+- Spear not charged in time, or on the ground a tick later: the mace smash without the spear.
+- The mace only deals what its hit has over the spear's (i-frames), and the totem gives 8 absorption:
+  it takes Density or a long fall. Against full netherite the spear alone may not pop it.
+- The trigger bot doesn't hit while you hold an item up (spear, bow, food): vanilla can't either.
+- **Gametest `-parts dtap`:** a husk with a totem, from 25, 60 and 150 up: dead each time. Spear
+  raised too late: the smash only pops the totem.
+
 **Not automated (and why).**
-- #9 d-tap (spear jab pops the totem, mace finishes it, 7:05): not this round. It needs the spear's
-  held charge, then a release (RELEASE_USE_ITEM, so the mace swap waits a tick), then the mace.
-  There's no test target that carries a totem yet.
-- #16 wind-charge reset: it slows your fall, the opposite of a smash. It's for repositioning.
-- #3/#17 spear dash and dash chain: already covered by Lunge swapping and SpearAssist. Lunge
-  (`lunge.json`) pushes 0.458 × level along your look. Corzen (2:42, 7:05): the more level you look,
-  the farther the dash. How pitch scales it wasn't checked in the bytecode.
+- #16 wind-charge reset: the way the video tells it (falling, throw one straight down), vanilla
+  26.1.2 doesn't do it. Measured with `-parts resetmeasure`: the charge keeps your fall speed + 1.5,
+  so you catch up with it only in a long fall, from above - and it goes through you, or hits your
+  head and pushes you **down** by 0.08.
+- #3 spear dash: Lunge swapping and SpearAssist already do it.
 
 Design points that were deliberate, don't "fix" them blindly:
 - **Trigger bot = real geometry, once per tick, in the tick.** It used to check sub-tick slices with
@@ -333,7 +409,9 @@ Design points that were deliberate, don't "fix" them blindly:
   Gametest `MaceTriggerTest` (`gametest mace -parts catch` runs it alone, first): straight
   up 5/5 (~35 blocks), 70° 4/5, Launch first 3/5 (33); 30°/10° 0/5 in game though the
   simulation says ~95% - not found yet. A solve is ~1.7 ms. **Chaining** (checkbox, off):
-  catch after catch until a fresh right-click of yours.
+  catch after catch until a fresh right-click of yours. A catch that never gets a good shot lasts
+  until its pearl lands (~90 ticks) and the next throw follows; until 2026-12-31 the chain gave up
+  after 60 ticks, so one miss ended it.
 - **Cobweb on right click** (default on): a fresh right-click on a block with a sword puts a
   cobweb there from the hotbar (offhand: vanilla does it, the sword has no use), before Wind on
   right click. Placed the tick after the click and switched back the tick after that (vanilla's

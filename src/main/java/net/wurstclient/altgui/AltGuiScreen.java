@@ -1519,7 +1519,9 @@ public final class AltGuiScreen extends Screen
 				valueY1 = y1 + 1;
 				valueY2 = y2 - 1;
 			}
-			int valueTextColor = cfg().getTextColor();
+			int valueTextColor = row.setting() instanceof SliderSetting slider
+				? slider.getValueColor(cfg().getTextColor())
+				: cfg().getTextColor();
 			if(editingText)
 			{
 				inlineTextField.setX(valueX1 + valuePad);

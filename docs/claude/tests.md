@@ -131,7 +131,10 @@ Moved word for word from CLAUDE.md (2026-10-24); CLAUDE.md keeps the short versi
   waits for the wall's block to reach the client.
 - **Quick rounds:** `gametest aimassistcombo -parts fight,rematch` (parts: still, falling,
   taps, fight, rematch, crit, shield; `gametest mace -parts` takes any of catch, riptide,
-  heavy, cobweb, stun, chain - `-parts catch` is the pearl catch test alone. The heavy fall
+  heavy, cobweb, stun, reach, dive, grapple, chain, windjump, autoaim, dash, dtap - `-parts catch`
+  is the pearl catch test alone. `-NoAnticheat` leaves out the Grim/Intave servers (nothing is
+  built or started for them). The test bot kept its old name's ID (`gameTestSkinId` in `build.gradle`):
+  its default skin, and so the arm in the screenshot templates, depends on it. The heavy fall
   leaves the server ~1,400 ticks behind, so a test right after it can race a delayed `clear`)
   and `-record` for fight screenshots (off by default - ~900 a run). A round is ~2.5
   min, ~1.5 of it game startup. Wait loops must not match their own command line (a

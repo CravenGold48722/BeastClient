@@ -76,8 +76,16 @@ import net.wurstclient.util.GameClock;
 import net.wurstclient.util.Rotation;
 import net.wurstclient.util.RotationUtils;
 import net.wurstclient.events.PacketOutputListener;
+import net.wurstclient.hacks.maceassist.AutoAimSpeed;
+import net.wurstclient.hacks.maceassist.DTap;
+import net.wurstclient.hacks.maceassist.DashChain;
 import net.wurstclient.hacks.maceassist.SpearAssist;
 import net.wurstclient.hacks.maceassist.StunSlamPlan;
+import net.wurstclient.hacks.maceassist.WindJump;
+import net.minecraft.network.protocol.game.ServerboundAttackPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.item.component.AttackRange;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 
@@ -272,6 +280,19 @@ public final class MaceAssistHack extends Hack
 			+ " so the potion catches you.",
 		false);
 	
+	private final CheckboxSetting windChargeJump = new CheckboxSetting(
+		"Wind charge jump",
+		"When you throw a wind charge at or next to your feet, jumps in the"
+			+ " one tick that gets you the highest: the last one before the"
+			+ " blast (11-12 blocks up instead of 6). That's one tick after"
+			+ " throwing straight down on flat ground without ping; the ping"
+			+ " and slopes are worked out.\n\n"
+			+ "Any throw counts, yours or a hack's, if you're standing on the"
+			+ " ground when it's time to jump.",
+		true);
+	
+	private final WindJump windJump = new WindJump();
+	
 	// ── Lunge swapping ───────────────────────────────────────────────────
 	
 	private final CheckboxSetting lungeSwapping = new CheckboxSetting(
@@ -288,6 +309,41 @@ public final class MaceAssistHack extends Hack
 			"Ticks to stay on the spear before switching back.", 2, 0, 3, 1,
 			ValueDisplay.INTEGER.withSuffix(" ticks").withLabel(0, "instant"));
 	
+	private final CheckboxSetting dashChaining = new CheckboxSetting(
+		"Dash chain",
+		"Corzen01's dash chain (#17): keep holding left click after a spear"
+			+ " dash (Lunge) in the air, and it dashes again and again - about"
+			+ " 3 times a second. In between it holds an item that recharges"
+			+ " quickly (a wind charge if you have one): with the spear in hand"
+			+ " every dash would take 4 times as long.\n\n"
+			+ "Let go, land or pick another item to stop. Dashes cost hunger,"
+			+ " and Lunge does nothing below 3.5 hunger bars.",
+		false);
+	
+	private final CheckboxSetting spearMaceChain = new CheckboxSetting(
+		"Spear-mace chain",
+		"Corzen01's spear-mace chain (#8): after a mace smash in the air, a"
+			+ " spear dash (Lunge) takes you to the next target you're looking"
+			+ " toward, and your weapon is back in hand for the next smash.\n\n"
+			+ "It dashes the moment that gets you right over the target with"
+			+ " enough of a fall for a smash, and not at all if it can't. Look"
+			+ " level for a long dash, down for a short one.\n\n"
+			+ "The smash itself is your click, or the trigger bot's.",
+		false);
+	
+	private final DashChain dashes = new DashChain(this::selectSlot);
+	
+	private final CheckboxSetting dTapping = new CheckboxSetting("D-tap",
+		"Corzen01's d-tap (#9): hold right click with a spear while you fall"
+			+ " onto a target. The charged spear hits first and pops their"
+			+ " totem, then it lets go and smashes with the mace the tick"
+			+ " after, before you land. From high enough up, that kills.\n\n"
+			+ "Aim at them yourself or with Mace aim assist. If the spear isn't"
+			+ " charged in time, you still get the mace smash.",
+		false);
+	
+	private final DTap dTap = new DTap();
+	
 	// ── Mace aim assist ──────────────────────────────────────────────────
 	
 	private final CheckboxSetting maceAimAssist = new CheckboxSetting(
@@ -298,15 +354,24 @@ public final class MaceAssistHack extends Hack
 		false);
 	
 	private final SliderSetting aimSpeed = new SliderSetting("Aim speed",
-		"The fastest the camera turns toward the target, in degrees per"
-			+ " second. Below that it turns like AimAssist: quick at first,"
-			+ " then easing onto the target (8x the degrees left per second, at"
-			+ " least 340), never past it.\n\n"
+		"§9auto§r (all the way left) - adjusts itself while turning, from how"
+			+ " far off the target you are, how high above the ground and how"
+			+ " fast you're falling: a calm turn with time to spare, a bit"
+			+ " faster to be on a target before it lands and runs off, and as"
+			+ " fast as it takes only when you'd hit the ground first.\n\n"
+			+ "A number is the fastest the camera turns toward the target, in"
+			+ " degrees per second. Below that it turns like AimAssist: quick"
+			+ " at first, then easing onto the target (8x the degrees left per"
+			+ " second, at least 340), never past it.\n\n"
 			+ "On top of this it moves as fast as the target moves across your"
 			+ " view, so once it's on the target it stays there.\n\n"
 			+ "Drag your mouse against it and it lets go almost completely"
 			+ " until you stop.",
-		15, 0.5, 1800, 0.5, ValueDisplay.DECIMAL);
+		AUTO, AUTO, 1800, 0.5, ValueDisplay.DECIMAL.withLabel(AUTO, "auto"))
+			.withSpecialValue(AUTO, 0xFF5AA9FF);
+	
+	/** The aim speed that adjusts itself (AutoAimSpeed). */
+	private static final double AUTO = 0;
 	
 	private final SliderSetting aimStickiness = new SliderSetting(
 		"Aim stickiness",
@@ -508,6 +573,8 @@ public final class MaceAssistHack extends Hack
 	/** The mace half of a stun slam, from the tick after the axe hit. */
 	private final StunSlamPlan slamPlan = new StunSlamPlan();
 	private Entity slamTarget;
+	/** What the mace follows: "axe", or "spear" for a d-tap. */
+	private String slamOpener = "axe";
 	/** PacketOrder.ticksEnded() when the axe hit went out. */
 	private long slamAxeTick;
 	
@@ -689,6 +756,15 @@ public final class MaceAssistHack extends Hack
 	private int lungeReturnSlot = -1;
 	private int lungeDelay;
 	
+	/** A spear dash was sent since the last tick. */
+	private boolean dashSent;
+	/** A mace smash was sent since the last tick. */
+	private boolean smashSent;
+	/** Ticks since the last smash, or the dash after it; -1 = none yet. */
+	private int smashAge = -1;
+	/** Where the dashes go; null = a dash chain, wherever you look. */
+	private Entity dashTarget;
+	
 	private int lastSelectedSlot = -1;
 	private boolean slamAttacking;
 	
@@ -709,6 +785,11 @@ public final class MaceAssistHack extends Hack
 	private boolean turning;
 	/** The aim assist ran last frame (its mouse friction applies). */
 	private boolean aimEngaged;
+	
+	/** For the auto aim speed, seconds from aimTimesNanos (GameClock). */
+	private double untilGround = Double.POSITIVE_INFINITY;
+	private double untilItMatters = Double.POSITIVE_INFINITY;
+	private long aimTimesNanos;
 	
 	/** Turning sideways toward the target and holding W, see Approach. */
 	private boolean approaching;
@@ -734,6 +815,9 @@ public final class MaceAssistHack extends Hack
 	private static final double AIM_ZONE_MARGIN = 0.2;
 	private static final double AIM_ZONE_SHARE = 0.65;
 	
+	/** The auto aim leads by half a tick, at most this many blocks. */
+	private static final double MAX_LEAD = 0.15;
+	
 	/** A turn has settled within this many degrees of its point... */
 	private static final double SETTLED_YAW = 0.5;
 	/** ...while the target slides across your view slower than this, deg/s. */
@@ -747,6 +831,11 @@ public final class MaceAssistHack extends Hack
 	private double riseSpeed;
 	/** A jump starts at 0.42 blocks per tick; a wind charge, Wind Burst... */
 	private static final double LAUNCH_SPEED = 0.6;
+	
+	/** Ticks after a smash a spear-mace chain can still start. */
+	private static final int SMASH_CHAIN_TICKS = 20;
+	/** Degrees off your crosshair, sideways, it looks for a target. */
+	private static final double DASH_ANGLE = 45;
 	/** Consecutive ticks the selected slot has stayed the same. */
 	private int sameSlotTicks;
 	private int lastTickSlot = -1;
@@ -787,9 +876,13 @@ public final class MaceAssistHack extends Hack
 		addSetting(windOnRightClick);
 		addSetting(cobwebOnRightClick);
 		addSetting(airPots);
+		addSetting(windChargeJump);
 		
 		addSetting(lungeSwapping);
 		addSetting(lungeSwapDelay);
+		addSetting(dashChaining);
+		addSetting(spearMaceChain);
+		addSetting(dTapping);
 		spear.getSettings().forEach(this::addSetting);
 		
 		addSetting(maceAimAssist);
@@ -855,6 +948,8 @@ public final class MaceAssistHack extends Hack
 		if(MC.player != null)
 		{
 			restoreOriginalSlot();
+			if(dashes.isActive())
+				selectSlot(dashes.stop());
 			// back to the sword if a cobweb was just put down
 			if(cobwebReturnSlot != -1 && PacketOrder.canChangeSlotNow())
 				selectSlot(cobwebReturnSlot);
@@ -947,6 +1042,8 @@ public final class MaceAssistHack extends Hack
 		if(maceSwapped && --swapBackTimer <= 0)
 			restoreOriginalSlot();
 		
+		tickDashes();
+		tickDTap();
 		tickThrowPrep();
 		tickLaunch();
 		tickChain();
@@ -963,6 +1060,10 @@ public final class MaceAssistHack extends Hack
 			fireAirPotWindCharge();
 		}
 		
+		// after everything that may throw one, before this tick's movement
+		if(windChargeJump.isChecked())
+			windJump.onUpdate(WURST.getHax().timerHack.getTimerSpeed());
+			
 		// (before this tick's movement: next tick, the movement from here is
 		// the one the server knows)
 		lastTickPos = MC.player.position();
@@ -989,6 +1090,7 @@ public final class MaceAssistHack extends Hack
 		}
 		
 		updateTarget();
+		updateAimTimes();
 		
 		// (the camera itself is turned every frame, in onRender)
 		if(!aimActive)
@@ -1116,7 +1218,12 @@ public final class MaceAssistHack extends Hack
 			cameraAim.turnCamera(lockedTarget, new Rotation(yaw, slamPitch),
 				HumanAim.trackingRate(eyes, middle,
 					HumanAim.relativeVelocity(lockedTarget, MC.player)),
-				humanizeAim.isChecked(), aimSpeed.getValue());
+				humanizeAim.isChecked(),
+				aimSpeed.getValue() == AUTO
+					? autoAimSpeed(
+						new Rotation(MC.player.getYRot(), MC.player.getXRot())
+							.getAngleTo(new Rotation(yaw, slamPitch)))
+					: aimSpeed.getValue());
 			aimEngaged = true;
 			return;
 		}
@@ -1156,12 +1263,30 @@ public final class MaceAssistHack extends Hack
 		}
 		Vec3 point = aimZone.getCenter().add(aimOffset);
 		
+		// A hit needs the rotation sent last tick on it as well as this one's
+		// (HitCheck), and someone running off moves most of their half width
+		// in between: aim half a tick ahead of them, so both are.
+		if(aimSpeed.getValue() == AUTO)
+		{
+			Vec3 perTick =
+				HumanAim.relativeVelocity(lockedTarget, MC.player).scale(0.05);
+			Vec3 lead = new Vec3(perTick.x, 0, perTick.z).scale(0.5);
+			if(lead.length() > MAX_LEAD)
+				lead = lead.normalize().scale(MAX_LEAD);
+			point = point.add(lead);
+		}
+		
 		// turned like AimAssist (the reference video), giving way to your
 		// mouse (user, 2026-11-03: "smooth, EXTREMELY human, and easy to pull
 		// away from")
 		cameraAim.assistYaw(lockedTarget, point.subtract(drawnOffset),
 			partialTicks, yawTolerance(footprint, eyes, point),
-			humanizeAim.isChecked(), aimSpeed.getValue());
+			humanizeAim.isChecked(),
+			aimSpeed.getValue() == AUTO ? this::autoAimSpeed
+				: left -> Math.min(aimSpeed.getValue(),
+					Math.max(340, 8 * left)),
+			aimSpeed.getValue() == AUTO ? untilGround - sinceAimTimes()
+				: Double.POSITIVE_INFINITY);
 		
 		// Settled once there and the target isn't sliding across your view;
 		// while it is, the aim keeps following it smoothly instead of
@@ -1173,6 +1298,84 @@ public final class MaceAssistHack extends Hack
 			HumanAim.relativeVelocity(lockedTarget, MC.player))[0]);
 		if(left < SETTLED_YAW && sliding < STILL_RATE)
 			turning = false;
+	}
+	
+	/** The auto aim speed for this frame (AutoAimSpeed). */
+	private double autoAimSpeed(double degreesLeft)
+	{
+		double since = sinceAimTimes();
+		return AutoAimSpeed.speed(degreesLeft, untilGround - since,
+			untilItMatters - since);
+	}
+	
+	private double sinceAimTimes()
+	{
+		return (GameClock.nanoTime() - aimTimesNanos) / 1e9;
+	}
+	
+	/**
+	 * How long the aim has: until you land (or fall past the target's feet),
+	 * and until you're in reach or the target lands, whichever comes first.
+	 */
+	private void updateAimTimes()
+	{
+		aimTimesNanos = GameClock.nanoTime();
+		untilGround = Double.POSITIVE_INFINITY;
+		untilItMatters = Double.POSITIVE_INFINITY;
+		
+		LocalPlayer player = MC.player;
+		Entity target = lockedTarget;
+		if(target == null || player.onGround() || player.isFallFlying())
+			return;
+		
+		double fallSpeed = player.getDeltaMovement().y;
+		double gravity = player.getGravity();
+		AABB box = target.getBoundingBox();
+		double toGround = heightAboveGround(player);
+		double toItsFeet = player.getY() - box.minY;
+		untilGround = AutoAimSpeed.fallSeconds(
+			toItsFeet > 0 ? Math.min(toGround, toItsFeet) : toGround, fallSpeed,
+			gravity);
+		
+		// in reach: your eyes that far from the top of its hitbox
+		double dx = Math.max(0,
+			Math.max(box.minX - player.getX(), player.getX() - box.maxX));
+		double dz = Math.max(0,
+			Math.max(box.minZ - player.getZ(), player.getZ() - box.maxZ));
+		double reach = player.entityInteractionRange();
+		double above =
+			Math.sqrt(Math.max(0, reach * reach - dx * dx - dz * dz));
+		untilItMatters = AutoAimSpeed.fallSeconds(
+			player.getEyeY() - box.maxY - above, fallSpeed, gravity);
+		
+		if(!target.onGround() && !target.isPassenger())
+			untilItMatters = Math.min(untilItMatters,
+				AutoAimSpeed.fallSeconds(heightAboveGround(target),
+					target.getY() - target.yo, target.getGravity()));
+	}
+	
+	/**
+	 * Blocks (or water) this far below the entity's feet, under its middle
+	 * and corners; infinite if there's nothing for 64 blocks.
+	 */
+	private static double heightAboveGround(Entity e)
+	{
+		AABB box = e.getBoundingBox();
+		double nearest = Double.POSITIVE_INFINITY;
+		for(int corner = 0; corner < 5; corner++)
+		{
+			double x = corner == 4 ? box.getCenter().x
+				: (corner & 1) == 0 ? box.minX : box.maxX;
+			double z = corner == 4 ? box.getCenter().z
+				: (corner & 2) == 0 ? box.minZ : box.maxZ;
+			Vec3 feet = new Vec3(x, box.minY, z);
+			BlockHitResult hit =
+				MC.level.clip(new ClipContext(feet, feet.add(0, -64, 0),
+					ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, e));
+			if(hit.getType() != HitResult.Type.MISS)
+				nearest = Math.min(nearest, box.minY - hit.getLocation().y);
+		}
+		return nearest;
 	}
 	
 	/**
@@ -1293,7 +1496,8 @@ public final class MaceAssistHack extends Hack
 		if(!maceAimAssist.isChecked())
 			return false;
 		
-		return aimMode.getSelected() == AimMode.ALWAYS || isFalling();
+		return aimMode.getSelected() == AimMode.ALWAYS || isFalling()
+			|| dashTarget != null;
 	}
 	
 	/**
@@ -1577,6 +1781,11 @@ public final class MaceAssistHack extends Hack
 		if(slamPlan.isActive())
 			return false;
 			
+		// vanilla takes no attack while you hold up a spear, eat, draw a
+		// bow... (Minecraft.handleKeybinds)
+		if(MC.player.isUsingItem())
+			return false;
+			
 		// no smash while gliding (MaceItem.canSmashAttack) - unless the
 		// chestplate just went on and the server has already ended the glide
 		// (your client hears it a ping later)
@@ -1812,6 +2021,10 @@ public final class MaceAssistHack extends Hack
 		if(lungeSwapPending && lungeReturnSlot != -1)
 			return;
 		
+		// between two dashes: the weapon you started with takes this hit
+		if(dashes.isActive())
+			selectSlot(dashes.stop());
+		
 		if(target instanceof Player && !swapOnPlayers.isChecked())
 			return;
 		
@@ -1897,6 +2110,7 @@ public final class MaceAssistHack extends Hack
 		originalSlot = -1;
 		
 		slamTarget = target;
+		slamOpener = "axe";
 		slamAxeTick = PacketOrder.ticksEnded();
 		slamPlan.begin(returnSlot, maceSlot);
 		return true;
@@ -2057,7 +2271,7 @@ public final class MaceAssistHack extends Hack
 		String result;
 		if(action.kind() == StunSlamPlan.Kind.FIRE_MACE)
 			result = "mace " + ticks + (ticks == 1 ? " tick" : " ticks")
-				+ " after the axe" + (ticks == 1 ? " - perfect" : "");
+				+ " after the " + slamOpener + (ticks == 1 ? " - perfect" : "");
 		else if(!targetValid)
 			result = "no mace: target gone";
 		else if(!isSmashPossible())
@@ -2069,7 +2283,8 @@ public final class MaceAssistHack extends Hack
 		else
 			result = "no mace: never in reach within "
 				+ StunSlamPlan.GIVE_UP_TICKS + " ticks";
-		ChatUtils.message("Stun slam: " + result);
+		ChatUtils.message(
+			(slamOpener.equals("axe") ? "Stun slam: " : "D-tap: ") + result);
 	}
 	
 	/**
@@ -2249,7 +2464,8 @@ public final class MaceAssistHack extends Hack
 	 */
 	private void tryLungeSwap()
 	{
-		if(MC.player == null || !lungeSwapping.isChecked() || lungeSwapPending)
+		if(MC.player == null || !lungeSwapping.isChecked() || lungeSwapPending
+			|| dashes.isActive())
 			return;
 		
 		// the spear would only reach the server after this click
@@ -2288,6 +2504,209 @@ public final class MaceAssistHack extends Hack
 			selectSlot(lungeReturnSlot);
 			lungeReturnSlot = -1;
 		}
+	}
+	
+	// ── Dash chain & spear-mace chain ────────────────────────────────────
+	
+	/**
+	 * Corzen01's dash chain (#17) and spear-mace chain (#8): starts them, and
+	 * decides each tick whether to go on and whether to dash now. The dashes
+	 * themselves: {@link DashChain}.
+	 */
+	private void tickDashes()
+	{
+		boolean dashed = dashSent;
+		dashSent = false;
+		if(smashSent)
+			smashAge = 0;
+		else if(smashAge >= 0)
+			smashAge++;
+		smashSent = false;
+		// what a smash or a dash does to your movement arrives a ping later
+		boolean settled = smashAge > pingTicks();
+		
+		if(!dashes.isActive())
+		{
+			dashTarget = null;
+			if(!DashChain.canDash() || isHotbarBusy())
+				return;
+			
+			boolean holding = dashChaining.isChecked() && dashed
+				&& MC.options.keyAttack.isDown();
+			if(!holding && settled && spearMaceChain.isChecked()
+				&& smashAge <= pingTicks() + SMASH_CHAIN_TICKS)
+				dashTarget = findDashTarget();
+			if(!holding && dashTarget == null)
+				return;
+			
+			dashes.start(takeOverReturnSlot());
+			if(dashTarget != null && dashTarget != lockedTarget)
+			{
+				lockedTarget = dashTarget;
+				cameraAim.reset();
+			}
+		}
+		
+		boolean goOn = dashTarget == null
+			? dashChaining.isChecked() && MC.options.keyAttack.isDown()
+			: spearMaceChain.isChecked() && settled && needsDash(dashTarget);
+		boolean dashNow =
+			goOn && (dashTarget == null || dashLandsOn(dashTarget));
+		if(dashes.onUpdate(goOn, dashNow) && dashTarget != null)
+		{
+			// on the way to the next smash: the weapon back in hand, and
+			// another dash only if this one turns out not to get you there
+			smashAge = 0;
+			triggerHitsThisFall = 0;
+		}
+	}
+	
+	/** The d-tap: lets go of the spear, and the mace follows next tick. */
+	private void tickDTap()
+	{
+		LocalPlayer player = MC.player;
+		ItemStack spearStack = player.getUseItem();
+		int maceSlot = findBestMace(wantDensity());
+		if(!dTapping.isChecked() || !player.isUsingItem()
+			|| player.getUsedItemHand() != InteractionHand.MAIN_HAND
+			|| !isSpear(spearStack) || !willSmashNextTick() || maceSlot == -1
+			|| slamPlan.isActive())
+		{
+			dTap.reset();
+			return;
+		}
+		
+		Entity target =
+			dTap.onUpdate(spearStack, knownMovement(), this::isValidTarget);
+		if(target == null || !PacketOrder.canChangeSlotNow())
+			return;
+			
+		// Vanilla's order for the mace key and letting go in the same tick
+		// (Minecraft.handleKeybinds) - and the button stays up until you press
+		// it again. From here on it's a stun slam that opened with a spear.
+		int spearSlot = player.getInventory().getSelectedSlot();
+		selectSlot(maceSlot);
+		MC.gameMode.releaseUsingItem(player);
+		IKeyMapping.get(MC.options.keyUse).setDownIgnoringToggle(false);
+		dTap.reset();
+		slamTarget = target;
+		slamOpener = "spear";
+		slamAxeTick = PacketOrder.ticksEnded();
+		slamPlan.begin(spearSlot, maceSlot);
+	}
+	
+	/** Ticks until something you do shows in your own movement. */
+	private int pingTicks()
+	{
+		return (int)Math.ceil(WindJump.tabListPing() / 50) + 1;
+	}
+	
+	/** Whether something else is switching slots right now. */
+	private boolean isHotbarBusy()
+	{
+		return slamPlan.isActive() || pearlCatch != null || throwPrep != null
+			|| launchStep != null || chainStep != null || angleCatch != null
+			|| grappleStep != null || windFireDelay > 0 || airPotThrown
+			|| cobwebSlot != -1 || cobwebReturnSlot != -1;
+	}
+	
+	/**
+	 * The slot to end on: the one a swap still under way would have gone
+	 * back to - that swap is over with this - or else the one in hand.
+	 */
+	private int takeOverReturnSlot()
+	{
+		int slot = MC.player.getInventory().getSelectedSlot();
+		if(lungeSwapPending && lungeReturnSlot != -1)
+			slot = lungeReturnSlot;
+		else if(maceSwapped && originalSlot != -1)
+			slot = originalSlot;
+		
+		lungeSwapPending = false;
+		lungeReturnSlot = -1;
+		maceSwapped = false;
+		originalSlot = -1;
+		return slot;
+	}
+	
+	/** The target nearest your crosshair, sideways, that takes a dash. */
+	private Entity findDashTarget()
+	{
+		Entity best = null;
+		double bestAngle = DASH_ANGLE;
+		for(Entity e : MC.level.entitiesForRendering())
+		{
+			if(!isValidTarget(e)
+				|| horizontalDistance(e) > DashChain.MAX_DISTANCE)
+				continue;
+			
+			double angle = Math.abs(yawTo(e));
+			if(angle < bestAngle && needsDash(e) && hasLineOfSight(e))
+			{
+				best = e;
+				bestAngle = angle;
+			}
+		}
+		return best;
+	}
+	
+	/** Whether a dash gets you over it for a smash, and only a dash does. */
+	private boolean needsDash(Entity target)
+	{
+		if(!isStillAttackable(target) || arrivesAt(target, 0))
+			return false;
+		
+		// (looking down makes it shorter)
+		for(double part = 1; part > 0; part -= 0.1)
+			if(arrivesAt(target, DashChain.getPush() * part))
+				return true;
+		return false;
+	}
+	
+	/** Whether a dash the way you're looking now lands you on it. */
+	private boolean dashLandsOn(Entity target)
+	{
+		double yaw = Math.toRadians(yawTo(target));
+		double pitch = Math.toRadians(MC.player.getXRot());
+		return Math.cos(yaw) > 0
+			&& Math.abs(Math.sin(yaw)) * horizontalDistance(target) < 1.5
+			&& arrivesAt(target,
+				DashChain.getPush() * Math.cos(pitch) * Math.cos(yaw));
+	}
+	
+	private boolean arrivesAt(Entity target, double push)
+	{
+		LocalPlayer player = MC.player;
+		double dx = target.getX() - player.getX();
+		double dz = target.getZ() - player.getZ();
+		double distance = Math.max(1e-4, Math.sqrt(dx * dx + dz * dz));
+		Vec3 velocity = player.getDeltaMovement();
+		double speed = ((velocity.x - target.getX() + target.xo) * dx
+			+ (velocity.z - target.getZ() + target.zo) * dz) / distance;
+		// LivingEntity.getFlyingSpeed x the 0.98 of a held key
+		double thrust =
+			MC.options.keyUp.isDown() ? Math.cos(Math.toRadians(yawTo(target)))
+				* (player.isSprinting() ? 0.0255 : 0.0196) : 0;
+		
+		return DashChain.arrives(distance, player.getY() - target.getY(), speed,
+			thrust, velocity.y, player.fallDistance, push, player.getGravity(),
+			dashes.ticksUntilReady() + pingTicks());
+	}
+	
+	/** Degrees from where you look to the target, sideways. */
+	private double yawTo(Entity target)
+	{
+		return Mth
+			.wrapDegrees(Math
+				.toDegrees(Math.atan2(target.getZ() - MC.player.getZ(),
+					target.getX() - MC.player.getX()))
+				- 90 - MC.player.getYRot());
+	}
+	
+	private double horizontalDistance(Entity target)
+	{
+		return Math.hypot(target.getX() - MC.player.getX(),
+			target.getZ() - MC.player.getZ());
 	}
 	
 	// ── Pearl catching, wind charges & air pots ──────────────────────────
@@ -2750,16 +3169,18 @@ public final class MaceAssistHack extends Hack
 		if(event.getPacket() instanceof ClientboundBundlePacket bundle)
 		{
 			for(Packet<?> packet : bundle.subPackets())
-				notePearlSpawn(packet);
+				noteSpawn(packet);
 			return;
 		}
-		notePearlSpawn(event.getPacket());
+		noteSpawn(event.getPacket());
 	}
 	
-	private void notePearlSpawn(Packet<?> p)
+	private void noteSpawn(Packet<?> p)
 	{
-		if(!(p instanceof ClientboundAddEntityPacket packet)
-			|| packet.getType() != EntityType.ENDER_PEARL)
+		if(!(p instanceof ClientboundAddEntityPacket packet))
+			return;
+		windJump.onSpawn(packet);
+		if(packet.getType() != EntityType.ENDER_PEARL)
 			return;
 		LocalPlayer player = MC.player;
 		if(player == null || packet.getData() != player.getId())
@@ -3113,13 +3534,10 @@ public final class MaceAssistHack extends Hack
 		
 		if(chainStep == ChainStep.CATCHING)
 		{
-			// the catch's wind charge first
+			// the catch's wind charge first - one that never gets a good shot
+			// ends when its pearl lands (~90 ticks), and the next throw comes
 			if(pearlCatch != null || windFireDelay > 0)
-			{
-				if(chainTicks > 60)
-					stopChain();
 				return;
-			}
 			
 			if(chainPearl == null)
 				chainPearl = findOwnPearl();
@@ -3621,6 +4039,15 @@ public final class MaceAssistHack extends Hack
 	public void onSentPacket(PacketOutputEvent event)
 	{
 		spear.onSentPacket(event);
+		if(event.getPacket() instanceof ServerboundPlayerActionPacket action
+			&& action.getAction() == ServerboundPlayerActionPacket.Action.STAB)
+			dashSent = true;
+		if(event.getPacket() instanceof ServerboundAttackPacket
+			&& MC.player.getMainHandItem().is(Items.MACE) && isSmashPossible())
+			smashSent = true;
+		if(event.getPacket() instanceof ServerboundUseItemPacket use
+			&& windChargeJump.isChecked())
+			windJump.onUseSent(use, knownMovement());
 	}
 	
 	/**
@@ -3634,6 +4061,7 @@ public final class MaceAssistHack extends Hack
 	private void fullReset()
 	{
 		spear.reset();
+		windJump.reset();
 		originalSlot = -1;
 		swapBackTimer = 0;
 		maceSwapped = false;
@@ -3676,6 +4104,12 @@ public final class MaceAssistHack extends Hack
 		lungeSwapPending = false;
 		lungeReturnSlot = -1;
 		lungeDelay = 0;
+		dashes.stop();
+		dTap.reset();
+		dashSent = false;
+		smashSent = false;
+		smashAge = -1;
+		dashTarget = null;
 		
 		lastSelectedSlot = -1;
 		slamAttacking = false;

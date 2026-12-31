@@ -12,6 +12,8 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
+import net.minecraft.core.BlockPos;
 import net.wurstclient.command.CmdSyntaxError;
 
 public final class AutoBuildTextTemplateFactory
@@ -39,7 +41,7 @@ public final class AutoBuildTextTemplateFactory
 			(int)Math.round(targetHeight * (FONT_WIDTH / (double)FONT_HEIGHT)));
 		int strokeThickness = getStrokeThickness(targetHeight);
 		int letterSpacing = Math.max(1, strokeThickness);
-		LinkedHashSet<int[]> blocks = new LinkedHashSet<>();
+		LinkedHashSet<BlockPos> blocks = new LinkedHashSet<>();
 		int cursorX = 0;
 		
 		for(int i = 0; i < normalized.length(); i++)
@@ -58,7 +60,7 @@ public final class AutoBuildTextTemplateFactory
 			.createGenerated("TEXT_" + normalized.replace(' ', '_'), blocks);
 	}
 	
-	private static void addGlyph(LinkedHashSet<int[]> blocks, String[] glyph,
+	private static void addGlyph(LinkedHashSet<BlockPos> blocks, String[] glyph,
 		int offsetX, int scaledWidth, int scaledHeight, int strokeThickness,
 		boolean allowDiagonals)
 	{
@@ -130,7 +132,7 @@ public final class AutoBuildTextTemplateFactory
 		return 1;
 	}
 	
-	private static void drawLine(LinkedHashSet<int[]> blocks, int x1, int y1,
+	private static void drawLine(LinkedHashSet<BlockPos> blocks, int x1, int y1,
 		int x2, int y2, int strokeThickness)
 	{
 		int dx = Math.abs(x2 - x1);
@@ -162,7 +164,7 @@ public final class AutoBuildTextTemplateFactory
 		}
 	}
 	
-	private static void drawPoint(LinkedHashSet<int[]> blocks, int x, int y,
+	private static void drawPoint(LinkedHashSet<BlockPos> blocks, int x, int y,
 		int strokeThickness)
 	{
 		int start = -(strokeThickness / 2);
@@ -170,7 +172,7 @@ public final class AutoBuildTextTemplateFactory
 		
 		for(int dx = start; dx <= end; dx++)
 			for(int dy = start; dy <= end; dy++)
-				blocks.add(new int[]{x + dx, y + dy, 0});
+				blocks.add(new BlockPos(x + dx, y + dy, 0));
 	}
 	
 	private static Map<Character, String[]> createFont()

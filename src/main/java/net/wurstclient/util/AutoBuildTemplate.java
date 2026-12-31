@@ -25,9 +25,10 @@ public final class AutoBuildTemplate
 {
 	private final Path path;
 	private final String name;
-	private final LinkedHashSet<BlockData> blocks;
+	/** Position (left, up, front) -> block name, each position once. */
+	private final LinkedHashMap<BlockPos, String> blocks;
 	
-	private AutoBuildTemplate(Path path, LinkedHashSet<BlockData> blocks)
+	private AutoBuildTemplate(Path path, LinkedHashMap<BlockPos, String> blocks)
 	{
 		this.path = path;
 		String fileName = path.getFileName().toString();
@@ -35,7 +36,8 @@ public final class AutoBuildTemplate
 		this.blocks = blocks;
 	}
 	
-	private AutoBuildTemplate(String name, LinkedHashSet<BlockData> blocks)
+	private AutoBuildTemplate(String name,
+		LinkedHashMap<BlockPos, String> blocks)
 	{
 		path = null;
 		this.name = name;
@@ -47,11 +49,11 @@ public final class AutoBuildTemplate
 	 * from whatever blocks are in the hotbar.
 	 */
 	public static AutoBuildTemplate createGenerated(String name,
-		LinkedHashSet<int[]> blocks)
+		LinkedHashSet<BlockPos> blocks)
 	{
-		LinkedHashSet<BlockData> generated = new LinkedHashSet<>();
-		for(int[] pos : blocks)
-			generated.add(new BlockData(pos.clone(), ""));
+		LinkedHashMap<BlockPos, String> generated = new LinkedHashMap<>();
+		for(BlockPos pos : blocks)
+			generated.put(pos, "");
 		
 		return new AutoBuildTemplate(name, generated);
 	}
@@ -63,7 +65,7 @@ public final class AutoBuildTemplate
 		int version = json.getInt("version", 1);
 		
 		WsonArray jsonBlocks = json.getArray("blocks");
-		LinkedHashSet<BlockData> loadedBlocks = new LinkedHashSet<>();
+		LinkedHashMap<BlockPos, String> loadedBlocks = new LinkedHashMap<>();
 		if(jsonBlocks.isEmpty())
 			throw new JsonException("Template has no blocks!");
 		
@@ -79,7 +81,7 @@ public final class AutoBuildTemplate
 	}
 	
 	private static void loadV2(WsonArray jsonBlocks,
-		LinkedHashSet<BlockData> loadedBlocks) throws JsonException
+		LinkedHashMap<BlockPos, String> loadedBlocks) throws JsonException
 	{
 		for(int i = 0; i < jsonBlocks.size(); i++)
 		{
@@ -87,12 +89,10 @@ public final class AutoBuildTemplate
 			try
 			{
 				WsonArray jsonPos = jsonBlock.getArray("pos");
-				int[] pos = new int[3];
-				pos[0] = jsonPos.getInt(0);
-				pos[1] = jsonPos.getInt(1);
-				pos[2] = jsonPos.getInt(2);
+				BlockPos pos = new BlockPos(jsonPos.getInt(0),
+					jsonPos.getInt(1), jsonPos.getInt(2));
 				String name = jsonBlock.getString("block", "");
-				loadedBlocks.add(new BlockData(pos, name));
+				loadedBlocks.put(pos, name);
 				
 			}catch(JsonException e)
 			{
@@ -103,18 +103,16 @@ public final class AutoBuildTemplate
 	}
 	
 	private static void loadV1(WsonArray jsonBlocks,
-		LinkedHashSet<BlockData> loadedBlocks) throws JsonException
+		LinkedHashMap<BlockPos, String> loadedBlocks) throws JsonException
 	{
 		for(int i = 0; i < jsonBlocks.size(); i++)
 		{
 			WsonArray jsonBlock = jsonBlocks.getArray(i);
 			try
 			{
-				int[] pos = new int[3];
-				pos[0] = jsonBlock.getInt(0);
-				pos[1] = jsonBlock.getInt(1);
-				pos[2] = jsonBlock.getInt(2);
-				loadedBlocks.add(new BlockData(pos, ""));
+				BlockPos pos = new BlockPos(jsonBlock.getInt(0),
+					jsonBlock.getInt(1), jsonBlock.getInt(2));
+				loadedBlocks.put(pos, "");
 				
 			}catch(JsonException e)
 			{
@@ -131,12 +129,11 @@ public final class AutoBuildTemplate
 		Direction left = front.getCounterClockWise();
 		LinkedHashMap<BlockPos, Item> blocksToPlace = new LinkedHashMap<>();
 		
-		for(BlockData block : blocks)
-		{
-			BlockPos pos = block.toBlockPos(origin, front, left);
-			Item item = block.toItem();
-			blocksToPlace.put(pos, item);
-		}
+		blocks
+			.forEach((pos, name) -> blocksToPlace.put(
+				origin.relative(left, pos.getX()).above(pos.getY())
+					.relative(front, pos.getZ()),
+				BlockUtils.getBlockFromName(name).asItem()));
 		
 		return blocksToPlace;
 	}
@@ -154,20 +151,5 @@ public final class AutoBuildTemplate
 	public String getName()
 	{
 		return name;
-	}
-	
-	private record BlockData(int[] pos, String name)
-	{
-		public BlockPos toBlockPos(BlockPos origin, Direction front,
-			Direction left)
-		{
-			return origin.relative(left, pos[0]).above(pos[1]).relative(front,
-				pos[2]);
-		}
-		
-		public Item toItem()
-		{
-			return BlockUtils.getBlockFromName(name).asItem();
-		}
 	}
 }

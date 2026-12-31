@@ -1,0 +1,140 @@
+CLAUDE CODE: BEST SEARCH TOOLS + TOKEN SAVINGS
+Written 2027-01-01. Tested on this PC.
+
+
+============================================================
+PART 1: BEST TOOL FOR EACH SEARCH
+============================================================
+
+1. Find a file in BeastClient
+   Use:  rg --files
+   Why:  0.08 s, es needs 0.19 s. Skips build output.
+
+2. Find a file anywhere else on the PC
+   Use:  es, limited to one folder and 20 results
+   Why:  0.25 s, ripgrep needs 3.4 s.
+         The limit cut 15,367 characters to 2,125.
+
+3. Find something in build or bin
+   Use:  rg --files, pointed at that folder
+   Why:  found everything in there.
+
+4. Count matching files
+   Use:  es -get-result-count
+   Why:  prints one number.
+
+5. Find the newest or biggest files
+   Use:  es with sorting
+   Why:  uses its index. Not timed.
+
+6. Find text inside files in BeastClient
+   Use:  ripgrep. File names first, then only the
+         lines that are needed.
+
+7. Find text inside files anywhere else
+   Use:  ripgrep, limited to a folder and file type
+   Why:  6-7 s. Listing files with es first took
+         8.5-10 s (10,656 Java files).
+
+8. Read part of a big file
+   Use:  ripgrep for the line number, then open only
+         those lines. Not timed.
+
+
+============================================================
+PART 2: WHERE THE TOKENS GO
+============================================================
+
+From the logs on this PC: 80 days, 8,372 requests.
+Percentages are cost at Anthropic's list prices. Plan
+limits may count a bit differently.
+
+   54%  re-reading the conversation on every request
+   32%  storing new text in the cache
+   14%  writing answers, code and thinking
+
+An average request carries 377,000 tokens. Requests over
+600,000 tokens are 20% of requests but 38% of the cost.
+Long chats are the real cost. Search tools barely matter.
+
+
+============================================================
+PART 3: SAVES TOKENS, NO QUALITY LOSS
+============================================================
+
+The savings are estimates from replaying real usage.
+They overlap, so don't add them up.
+
+A. Type /clear when a task is finished and the next one
+   has nothing to do with it.
+   Saves:  about 14-18%
+   Catch:  Claude forgets the chat. Fine after a commit,
+           not in the middle of a task.
+   Status: safer now, the rules that existed only in the
+           chat are saved. You have to type it yourself.
+
+B. Turn off prompt suggestions (the gray text in the
+   input box). Each one is an extra request.
+   Saves:  5% at most
+   Catch:  no more gray suggestions. Answers don't change.
+   Change: "promptSuggestionEnabled": false
+   Where:  C:\Users\rbnst\.claude\settings.json
+
+C. Do look-ups that don't depend on each other together.
+   Saves:  about 5% if half of them can be combined
+   Catch:  none. Look-ups that need an earlier result
+           still wait for it.
+   Status: done, it's in CLAUDE.md (2027-01-01).
+
+D. One script for build, commit, push and install.
+   Saves:  about 1% (rough guess)
+   Gain:   the same safety checks run every time: right
+           version, only one Beast jar, installed jar
+           identical to the built one.
+   Catch:  has to be written and tested first.
+
+
+============================================================
+PART 4: BIG SAVING, BUT NOT FREE
+============================================================
+
+E. Summarize the chat at 400,000 tokens, not near 1M.
+   Saves:  about 24%, or 28% together with A
+   Catch:  a summary can lose details. Very long chats
+           also make Claude less accurate, so quality
+           could go either way.
+   How:    type  /autocompact 400k
+   Undo:   type  /autocompact auto
+   Don't go under 250k. A chat is still about 122k right
+   after a summary, so it would summarize all the time.
+
+
+============================================================
+PART 5: CHECKED AND REJECTED
+============================================================
+
+- Glob skipping git-ignored files: harmless, but Glob is
+  hardly ever used here, so it saves almost nothing.
+  (Claude suggested this one earlier.)
+- 5-minute cache: costs about 30% MORE.
+- Summarizing at 200k: saves less than at 400k.
+- Shortening build output: 924 Gradle runs made only 4%
+  of all tool output, and cutting it can hide errors.
+- Trimming CLAUDE.md: it's under 2% of a request, and
+  rules could get lost.
+- Lower effort than xhigh: could lower quality.
+- Sonnet 5.6 for helper agents: same price as 5.5, but it
+  may think more or less. Not tested.
+- Error Prone (Java bug checker): compiling took 135 s,
+  not 62 s, and it printed 3,228 warnings. The most
+  suspicious ones turned up one small bug.
+- Java language server: a second Java checker using
+  memory next to Eclipse. Compiling already finds the
+  same errors. Not tested.
+- bgrep (instead of ripgrep): faster on huge logs, but
+  slower on code-sized searches in an outside test.
+- UFFS (instead of es): needs admin rights or a service
+  with full system access, and isn't signed. Not tested.
+- Gemini's esf script for es: doesn't skip the build
+  folder, can't find build.gradle, and starting
+  PowerShell alone takes about 0.7 s.

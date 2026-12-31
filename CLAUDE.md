@@ -73,6 +73,9 @@ lines - even on high/xhigh effort. No subagents for them: a subagent starts cold
 what this session already knows, so it costs more. Use one only for a wide search whose raw
 output would otherwise flood this context (it returns just the conclusion).
 
+**Look-ups together** (user, 2027-01-01): send look-ups that don't depend on each other together
+in one step; wait only when one needs another's result.
+
 **Finding files outside the repo: Everything's CLI `es`** (user, 2026-10-30) - it answers from
 Everything's live index in milliseconds, where `find`, `du`, `ls -R` or `Get-ChildItem -Recurse`
 walk the disk for minutes (a 24 h churn scan of the user folder took several). Installed at

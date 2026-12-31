@@ -225,7 +225,8 @@ public final class MaceTriggerTest extends SingleplayerTest
 					mc -> mc.player.getInventory().setSelectedSlot(0));
 				runCommand(String.format(Locale.ROOT, "tp @s ~ %d ~ 180 90",
 					ground.getY() + 150));
-				context.waitFor(mc -> !mc.player.onGround(), 20);
+				// (the teleport resets the speed)
+				context.waitTicks(5);
 				context.runOnClient(
 					mc -> mc.player.setDeltaMovement(0, startSpeed, 0));
 				context.waitTicks(2);

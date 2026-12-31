@@ -325,7 +325,9 @@ Hold right click with a spear in a fall: the spear pops the totem, the mace kill
 - #16 wind-charge reset: the way the video tells it (falling, throw one straight down), vanilla
   26.1.2 doesn't do it. Measured with `-parts resetmeasure`: the charge keeps your fall speed + 1.5,
   so you catch up with it only in a long fall, from above - and it goes through you, or hits your
-  head and pushes you **down** by 0.08.
+  head and pushes you **down** by 0.08. Thrown while flying up at 1.8, the charge rises back to you
+  from below - and went through you as well: it only hits when its short move that tick (0.3 blocks)
+  happens to cross your feet, and starting inside your hitbox is a miss.
 - #3 spear dash: Lunge swapping and SpearAssist already do it.
 
 Design points that were deliberate, don't "fix" them blindly:

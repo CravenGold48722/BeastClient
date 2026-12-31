@@ -1038,11 +1038,13 @@ public final class MaceAssistHack extends Hack
 		// a cobweb, when one can go down, comes before the wind charge
 		if(usePressedNow && !startCobweb() && windOnRightClick.isChecked())
 			tickWindRightClick();
-		
+			
+		// (before the swap back: a chain starting now goes straight from the
+		// mace to its quick item)
+		tickDashes();
 		if(maceSwapped && --swapBackTimer <= 0)
 			restoreOriginalSlot();
 		
-		tickDashes();
 		tickDTap();
 		tickThrowPrep();
 		tickLaunch();

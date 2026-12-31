@@ -65,7 +65,8 @@ filter command output (`grep`, `tail -n`, `head`) before it lands in context; lo
 the background and the turn ends (no polling or sleep loops); videos and YouTube links go
 through the `watch-video` skill (`vw watch` for all of it at 144p in 20k tokens, `--tutorial`
 for PvP tutorials/gameplay; `vw scan` + `vw sheet` crops for a cheaper look - user, 2026-11-10/11);
-reply in short summaries with the numbers that matter. Never at the cost of checking the result.
+reply in short, simple sentences: result first, the numbers that matter, nothing said twice, no
+fact left out (user, 2027-01-01). Never at the cost of checking the result.
 
 **Simple tasks stay cheap** (user, 2026-11-01): a status check, a jar move, a one-line fix or a
 short question gets a short think, the fewest tool calls that answer it, and a reply of a few

@@ -113,6 +113,11 @@ E. Summarize the chat at 400,000 tokens, not near 1M.
 PART 5: CHECKED AND REJECTED
 ============================================================
 
+- "Caveman" replies (claim: 75% fewer tokens): reply text
+  is only about 1% of the cost here, so even 75% shorter
+  replies save under 1%. A JetBrains test reportedly got
+  8.5%, not the advertised 65%. Short, simple replies
+  instead.
 - Glob skipping git-ignored files: harmless, but Glob is
   hardly ever used here, so it saves almost nothing.
   (Claude suggested this one earlier.)

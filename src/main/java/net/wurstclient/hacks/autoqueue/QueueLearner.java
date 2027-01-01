@@ -33,11 +33,23 @@ public final class QueueLearner
 	private static final Pattern LEAVE_ITEM = Pattern.compile(
 		"\\b(leave|lobby|hub|spawn|exit|quit)\\b", Pattern.CASE_INSENSITIVE);
 	
+	/** "[Queue] You left the queue", but not "Steve left the queue". */
+	private static final Pattern YOU_LEFT_QUEUE = Pattern.compile(
+		"(^|[^\\w\\s]\\s*)(you('ve| have| were)?( been)? )?"
+			+ "(left|removed from) the (\\w+ )?queue",
+		Pattern.CASE_INSENSITIVE);
+	
 	private final ArrayList<QueueStep> steps = new ArrayList<>();
 	private int lastStep;
 	
 	private QueueStep otherCommand;
 	private int otherCommandTime;
+	
+	/** Whether a chat message says that the player isn't queued anymore. */
+	public static boolean isYouLeftQueue(String message)
+	{
+		return YOU_LEFT_QUEUE.matcher(message).find();
+	}
 	
 	/** The player right-clicked with an item that the server named. */
 	public void used(String itemName, int time)

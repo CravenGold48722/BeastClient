@@ -8,6 +8,7 @@
 package net.wurstclient.hacks.autoqueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -90,6 +91,23 @@ class QueueLearnerTest
 		
 		learner.clicked("Sword", 4, 90);
 		assertTrue(learner.arrived(100).isEmpty());
+	}
+	
+	@Test
+	void onlyYourOwnLeavingCounts()
+	{
+		for(String you : List.of("You left the queue.", "Left the queue!",
+			"[Queue] You have left the Sword queue",
+			"» You were removed from the queue",
+			"You've been removed from the queue",
+			"You have been removed from the queue"))
+			assertTrue(QueueLearner.isYouLeftQueue(you), you);
+		
+		// queueing again for that would take the player out of the queue
+		for(String other : List.of("Steve left the queue",
+			"[Queue] Steve left the queue", "You joined the queue",
+			"Steve_2 has left the queue"))
+			assertFalse(QueueLearner.isYouLeftQueue(other), other);
 	}
 	
 	@Test

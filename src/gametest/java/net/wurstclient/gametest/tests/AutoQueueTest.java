@@ -39,6 +39,7 @@ import net.wurstclient.WurstClient;
 import net.wurstclient.gametest.SingleplayerTest;
 import net.wurstclient.hacks.AutoQueueHack;
 import net.wurstclient.settings.TextFieldSetting;
+import net.wurstclient.util.GameRecorder;
 
 /**
  * AutoQueue on a pretend duel server: a named item in the lobby opens a menu,
@@ -233,7 +234,20 @@ public final class AutoQueueTest extends SingleplayerTest
 				.findFirst().orElse(null);
 			if(video == null)
 			{
-				logger.warn("AutoQueue: no video (is ffmpeg installed?)");
+				if(GameRecorder.findFfmpeg() == null)
+				{
+					logger.warn("AutoQueue: no video, ffmpeg isn't installed");
+					return;
+				}
+				
+				String why = "no index either";
+				for(Path file : all)
+					if(file.toString().endsWith(".txt"))
+						why = Files.readString(file);
+				// somebody minimized the test's window: there's nothing to film
+				if(!why.contains("minimized all the time"))
+					throw new RuntimeException("No video: " + why);
+				logger.warn("AutoQueue: no video, the window was minimized");
 				return;
 			}
 			

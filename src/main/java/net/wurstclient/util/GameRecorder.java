@@ -28,7 +28,7 @@ import java.util.function.Consumer;
  * <p>
  * It films that window alone, also while something covers it, and nothing
  * while it's minimized. Never the monitor: a test of that filmed the user's
- * browser (2027-01-02). When the picture stops coming, it starts a new part;
+ * browser (2027-01-01). When the picture stops coming, it starts a new part;
  * all parts are joined into the one file at the end.
  *
  * <p>
@@ -45,6 +45,12 @@ public final class GameRecorder
 	private static final long POLL_MS = 200;
 	/** Starts in a row without a picture before it gives up. */
 	private static final int MAX_FAILURES = 6;
+	/** The pause after a try without a picture, longer with each one. */
+	private static final long RETRY_MS = 1000;
+	private static final long MAX_RETRY_MS = 5000;
+	
+	private static final String NO_PICTURE = "no picture from the window";
+	private static final String PICTURE_STOPPED = "the picture stopped";
 	
 	private final Path ffmpeg;
 	private final long windowHandle;
@@ -67,6 +73,8 @@ public final class GameRecorder
 	private volatile long partMs = -1;
 	private volatile long partMsAt;
 	private volatile String lastOutput;
+	/** The latest time getVideoTime() gave, so that it never goes back. */
+	private long shownMs;
 	
 	private final Thread thread = new Thread(this::run, "Beast Recorder");
 	private final Thread shutdownHook =
@@ -162,21 +170,29 @@ public final class GameRecorder
 	}
 	
 	/** Where in the video "now" is, in ms. */
-	public long getVideoTime()
+	public synchronized long getVideoTime()
 	{
 		long ms = partMs;
-		if(ms < 0 || finished)
-			return doneMs;
-		
 		// it's reported twice a second; longer ago means it stands still
-		long since = System.currentTimeMillis() - partMsAt;
-		return doneMs + ms + Math.min(since, 1500);
+		long now = ms < 0 || finished ? doneMs : doneMs + ms
+			+ Math.min(System.currentTimeMillis() - partMsAt, 1500);
+		shownMs = Math.max(shownMs, now);
+		return shownMs;
+	}
+	
+	/** A part is done; in one step, or its time would count twice. */
+	private synchronized void endPart()
+	{
+		if(partMs > 0)
+			doneMs += partMs;
+		partMs = -1;
 	}
 	
 	// ---- the recorder's thread ----
 	
 	private void run()
 	{
+		boolean tried = false;
 		try
 		{
 			Files.createDirectories(file.getParent());
@@ -188,17 +204,19 @@ public final class GameRecorder
 					continue;
 				}
 				
+				tried = true;
 				recordPart();
 				// (with something filmed already, it keeps trying)
 				if(failures >= MAX_FAILURES && parts.isEmpty())
-				{
-					error = lastOutput != null ? lastOutput
-						: "no picture from the window";
 					break;
-				}
 			}
 			
-			joinParts();
+			if(parts.isEmpty())
+				error = "nothing was filmed: "
+					+ (!tried ? "the window was minimized all the time"
+						: lastOutput != null ? lastOutput : NO_PICTURE);
+			else
+				joinParts();
 			
 		}catch(IOException e)
 		{
@@ -211,6 +229,9 @@ public final class GameRecorder
 		}finally
 		{
 			finished = true;
+			// after stop() nobody asks getError() anymore
+			if(stopping && error != null)
+				log.accept(error);
 			try
 			{
 				Runtime.getRuntime().removeShutdownHook(shutdownHook);
@@ -258,16 +279,15 @@ public final class GameRecorder
 				why = "";
 			else if(now
 				- movedAt > (lastMs < 0 ? START_TIMEOUT_MS : STALL_TIMEOUT_MS))
-				why = "the picture stopped";
+				why = lastMs < 0 ? NO_PICTURE : PICTURE_STOPPED;
 		}
 		
-		boolean stuck = "the picture stopped".equals(why);
+		boolean stuck = NO_PICTURE.equals(why) || PICTURE_STOPPED.equals(why);
 		quit(p, stuck ? 500 : 3000);
 		reader.join(2000);
 		
 		if(partMs > 0)
 		{
-			doneMs += partMs;
 			parts.add(part);
 			failures = 0;
 		}else
@@ -276,7 +296,7 @@ public final class GameRecorder
 			if(why == null || stuck)
 				failures++;
 		}
-		partMs = -1;
+		endPart();
 		
 		if(why == null)
 			why =
@@ -289,6 +309,13 @@ public final class GameRecorder
 			hardware = false;
 		if(failures <= 1)
 			log.accept(why + ", trying again");
+			
+		// when ffmpeg ends right away every time, starting it without a pause
+		// would keep a whole core busy for the rest of the session
+		long until = System.currentTimeMillis()
+			+ Math.min(failures * RETRY_MS, MAX_RETRY_MS);
+		while(!isOver() && System.currentTimeMillis() < until)
+			Thread.sleep(POLL_MS);
 	}
 	
 	private void readOutput(Process p)
@@ -389,9 +416,6 @@ public final class GameRecorder
 	/** All parts into the one file, without encoding them again. */
 	private void joinParts() throws IOException, InterruptedException
 	{
-		if(parts.isEmpty())
-			return;
-		
 		if(parts.size() == 1)
 		{
 			Files.move(parts.get(0), file);

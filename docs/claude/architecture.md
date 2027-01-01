@@ -206,7 +206,7 @@ Setting names are keyed lowercase inside a feature; duplicates throw at construc
 - **Font:** Beast's own UI (ClickGUI, Navigator, TabGUI, HackList, logo text) draws with
   `util/BeastFont.get()`, never `MC.font`: a second `Font` over vanilla's glyph cache that maps the
   default font to `wurst:beast` (`assets/wurst/font/beast.json`: ASCII from the BeastFont
-  pack's `ascii.png`, 16 px cells, MIT - `textures/font/beast_ascii_LICENSE.txt`; everything
+  pack's `ascii.png`, 16 px cells, MIT - `textures/font/beast_ascii_license.txt`; everything
   else falls through to vanilla). Chat, signs and vanilla screens keep the normal font. Needs
   the access-widened `Font.provider`.
 - **TabGui** (`hud/TabGui.java`) and the **HackList HUD** (`hud/HackListHUD.java`) render through
@@ -282,8 +282,9 @@ Keybinds map a key name to a command string (`KeybindProcessor` → `CmdProcesso
   reads its "q" key while the window draws, so a frozen one is killed; the mp4 is fragmented, so it
   still plays. No picture for 4 s starts a new part, parts are joined at the end. **Never film the
   monitor** (`ddagrab`, `monitor_idx`), not even in a test: a test window that had minimized itself
-  filmed the user's browser (2027-01-02). Window capture in real fullscreen is untested.
-  Gametest `AutoQueueTest` (pretend duel server).
+  filmed the user's browser (2027-01-01). Window capture in real fullscreen is untested.
+  Ask `User32.IsIconic` whether it's minimized, not `Window.isIconified()`: the gametest framework
+  cancels that event. Gametest `AutoQueueTest` (pretend duel server).
 - Extra combat hacks not in upstream: **`MaceDmgHack`** (fake-Y packet burst for
   mace damage), **`MaceAssistHack`** (below). Also present: Instacart, MassTpa, KillPotion,
   MileyCyrus, HeadRoll, ItemGenerator, BuildRandom, ForceOp, CrashChest, AutoLibrarian.

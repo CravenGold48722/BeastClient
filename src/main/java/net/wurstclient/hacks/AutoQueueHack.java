@@ -21,6 +21,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.lwjgl.glfw.GLFWNativeWin32;
+import org.lwjgl.system.windows.User32;
 
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
@@ -564,7 +565,7 @@ public final class AutoQueueHack extends Hack
 		
 		// queueing twice can mean leaving the queue
 		if(state == State.QUEUED && ticks - queuedAt < 100
-			&& message.toLowerCase(Locale.ROOT).contains("left the queue"))
+			&& QueueLearner.isYouLeftQueue(message))
 		{
 			goIdle(0);
 			return;
@@ -637,25 +638,32 @@ public final class AutoQueueHack extends Hack
 			return;
 		}
 		
-		index = folder.resolve(name + ".txt");
+		Path text = folder.resolve(name + ".txt");
+		index = text;
 		int minutes = length.getValueI() == 0 ? 60 * 8
 			: length.getValueI() + OVERTIME_MINUTES + 5;
-		recorder = new GameRecorder(ffmpeg,
-			GLFWNativeWin32.glfwGetWin32Window(MC.getWindow().handle()),
-			() -> MC.getWindow().isIconified(), folder.resolve(name + ".mp4"),
-			minutes * 60,
-			() -> Util.getMillis() - lastInWorld < OFFLINE_TIMEOUT_MS,
-			problem -> MC.execute(() -> onRecorderProblem(problem)));
+		// Windows itself knows whether the window is minimized: the game only
+		// hears of it through an event, which the test framework holds back
+		long window =
+			GLFWNativeWin32.glfwGetWin32Window(MC.getWindow().handle());
+		recorder =
+			new GameRecorder(ffmpeg, window, () -> User32.IsIconic(window),
+				folder.resolve(name + ".mp4"), minutes * 60,
+				() -> Util.getMillis() - lastInWorld < OFFLINE_TIMEOUT_MS,
+				problem -> MC.execute(() -> onRecorderProblem(text, problem)));
 		recorder.start();
 	}
 	
-	private void onRecorderProblem(String problem)
+	private void onRecorderProblem(Path text, String problem)
 	{
-		note("Recording: " + problem);
-		if(recorder != null)
-			ChatUtils.warning("AutoQueue recording: " + problem + "."
-				+ (MC.getWindow().isFullscreen()
-					? " If this comes again, leave fullscreen (F11)." : ""));
+		// (after the session too: the parts are joined then)
+		if(recorder != null && text.equals(index))
+			note("Recording: " + problem);
+		else
+			write(text, "After the end  Recording: " + problem);
+		ChatUtils.warning("AutoQueue recording: " + problem + "."
+			+ (MC.getWindow().isFullscreen()
+				? " If this comes again, leave fullscreen (F11)." : ""));
 	}
 	
 	/** Says once whether the recording works, and once if it breaks off. */
@@ -684,9 +692,15 @@ public final class AutoQueueHack extends Hack
 			return;
 		
 		note("End: " + summary);
-		recorder.stop();
-		ChatUtils.message("AutoQueue: video saved to " + recorder.getFile());
+		GameRecorder ended = recorder;
 		recorder = null;
+		ended.stop();
+		if(ended.hasPicture())
+			ChatUtils.message("AutoQueue: video saved to " + ended.getFile());
+		else if(ended.isFinished())
+			onRecorderProblem(index, ended.getError() == null
+				? "nothing was filmed" : ended.getError());
+		// otherwise the recorder is about to say why there's no video
 	}
 	
 	/** A line in the text file next to the video, with the video's time. */
@@ -696,17 +710,27 @@ public final class AutoQueueHack extends Hack
 			return;
 		
 		long s = recorder.getVideoTime() / 1000;
-		String line = String.format(Locale.ROOT, "%d:%02d:%02d  %s%n", s / 3600,
-			s / 60 % 60, s % 60, text);
+		if(!write(index, String.format(Locale.ROOT, "%d:%02d:%02d  %s",
+			s / 3600, s / 60 % 60, s % 60, text)))
+			index = null;
+	}
+	
+	private boolean write(Path file, String line)
+	{
+		// (writing to it failed before)
+		if(file == null)
+			return false;
+		
 		try
 		{
-			Files.writeString(index, line, StandardOpenOption.CREATE,
-				StandardOpenOption.APPEND);
+			Files.writeString(file, line + System.lineSeparator(),
+				StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			return true;
 			
 		}catch(IOException e)
 		{
-			ChatUtils.error("AutoQueue: couldn't write " + index);
-			index = null;
+			ChatUtils.error("AutoQueue: couldn't write " + file);
+			return false;
 		}
 	}
 	

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2027 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -7,8 +7,8 @@
  */
 package net.wurstclient.hacks;
 
-import java.util.ArrayDeque;
 import java.util.Iterator;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.BlockPos;
@@ -50,7 +50,9 @@ public final class SusNoMoreHack extends Hack
 		"Auto-break list",
 		"When SusNoMore reveals one of these items, the suspicious sand is broken automatically.");
 	
-	private final ArrayDeque<DustTarget> dustTargets = new ArrayDeque<>();
+	// filled on the game thread, searched on the network thread
+	private final ConcurrentLinkedDeque<DustTarget> dustTargets =
+		new ConcurrentLinkedDeque<>();
 	
 	private DustTarget autoBreakTarget;
 	private int previousHotbarSlot = -1;
@@ -113,7 +115,7 @@ public final class SusNoMoreHack extends Hack
 		long now = System.currentTimeMillis();
 		dustTargets.addLast(new DustTarget(pos, side, now));
 		while(dustTargets.size() > 8)
-			dustTargets.removeFirst();
+			dustTargets.pollFirst();
 	}
 	
 	@Override

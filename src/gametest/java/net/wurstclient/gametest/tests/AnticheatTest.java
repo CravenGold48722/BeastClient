@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2027 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -97,11 +97,12 @@ public final class AnticheatTest
 			server.takeFlags();
 			PacketTrace.takeStats();
 			
-			// the plain server is only there for VanillaSpoof: nothing to
-			// flag, and Flight would just be kicked
+			// the plain server is only there for what happens at a join:
+			// nothing to flag, and Flight would just be kicked
 			if(server.isVanilla())
 			{
 				scenario("VanillaSpoof", this::vanillaSpoof);
+				scenario("Transfer", this::transfer);
 				return;
 			}
 			
@@ -277,6 +278,58 @@ public final class AnticheatTest
 		if(!joined)
 			seen = "DIDN'T JOIN: " + seen;
 		return seen;
+	}
+	
+	/**
+	 * The server sends the player to another address, like mcpvp.club does
+	 * for its regions. Vanilla disconnects and then connects to the new one.
+	 * KickForensics writes its log in between: when that crashed, no transfer
+	 * ever arrived (2026-12-31).
+	 */
+	private String transfer()
+	{
+		runWurstCommand(context, "t KickForensics on");
+		int logsBefore = countKickLogs();
+		int transfers = 3;
+		for(int i = 1; i <= transfers; i++)
+		{
+			// a few seconds of packets to record
+			context.waitTicks(40);
+			Object old = context.computeOnClient(mc -> mc.getConnection());
+			String address = server.getAddress();
+			int colon = address.lastIndexOf(':');
+			server.command("transfer " + address.substring(0, colon) + " "
+				+ address.substring(colon + 1) + " " + BOT);
+			context.waitFor(
+				mc -> mc.player != null && mc.level != null && mc.screen == null
+					&& mc.getConnection() != null && mc.getConnection() != old,
+				20 * 30);
+			logger.info("Transfer {} arrived", i);
+		}
+		runWurstCommand(context, "t KickForensics off");
+		
+		int logs = countKickLogs() - logsBefore;
+		if(logs < transfers)
+			throw new AssertionError("KickForensics logged " + logs + " of "
+				+ transfers + " transfers");
+		return transfers + " transfers arrived, " + logs + " logs";
+	}
+	
+	private static int countKickLogs()
+	{
+		Path file =
+			WurstClient.INSTANCE.getWurstFolder().resolve("kick-forensics.log");
+		try
+		{
+			return Files.exists(file)
+				? Files.readString(file).split("KickForensics @ ", -1).length
+					- 1
+				: 0;
+			
+		}catch(IOException e)
+		{
+			throw new RuntimeException(e);
+		}
 	}
 	
 	private void setVanillaSpoof(boolean on)

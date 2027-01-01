@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2027 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -313,9 +313,12 @@ public final class NbtFilterHack extends Hack implements PacketInputListener,
 		event.cancel();
 		// The server may have opened the screen before sending its contents.
 		// Remove that screen as well so the oversized container data cannot be
-		// interacted with after its contents packet was rejected.
-		if(MC.screen instanceof AbstractContainerScreen<?>)
-			MC.setScreen(null);
+		// interacted with after its contents packet was rejected. Packets
+		// arrive on the network thread, screens belong to the game thread.
+		MC.execute(() -> {
+			if(MC.screen instanceof AbstractContainerScreen<?>)
+				MC.setScreen(null);
+		});
 		recordBlocked(result);
 	}
 	

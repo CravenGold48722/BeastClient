@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2027 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundSource;
@@ -151,7 +152,9 @@ public final class EntityCountHack extends Hack
 	private final HashMap<Integer, TrackedEntity> trackedEntities =
 		new HashMap<>();
 	private final HashMap<ChunkPos, Integer> chunkCounts = new HashMap<>();
-	private final ArrayList<Packet<?>> pendingPackets = new ArrayList<>();
+	// filled on the network thread, emptied on the game thread
+	private final ConcurrentLinkedQueue<Packet<?>> pendingPackets =
+		new ConcurrentLinkedQueue<>();
 	private final ArrayList<ChunkLabel> visibleLabels = new ArrayList<>();
 	private final ArrayList<ChunkLabel> lazyLabels = new ArrayList<>();
 	private static final int ALERT_AREA_RADIUS_CHUNKS = 2;
@@ -290,12 +293,8 @@ public final class EntityCountHack extends Hack
 	
 	private void applyPendingPackets()
 	{
-		if(pendingPackets.isEmpty())
-			return;
-		
-		ArrayList<Packet<?>> packets = new ArrayList<>(pendingPackets);
-		pendingPackets.clear();
-		for(Packet<?> packet : packets)
+		Packet<?> packet;
+		while((packet = pendingPackets.poll()) != null)
 			rememberPacket(packet);
 	}
 	

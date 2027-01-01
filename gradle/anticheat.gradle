@@ -371,6 +371,7 @@ simulation-distance=6
 max-tick-time=-1
 enforce-secure-profile=false
 sync-chunk-writes=false
+accepts-transfers=true
 """
 }
 

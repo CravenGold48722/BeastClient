@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2027 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -7,7 +7,7 @@
  */
 package net.wurstclient.hacks;
 
-import java.util.ArrayDeque;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.world.entity.Entity;
@@ -35,10 +35,12 @@ public final class BacktrackHack extends Hack
 	private final CheckboxSetting pauseOnHurt =
 		new CheckboxSetting("Pause on hurt", false);
 	
-	private final ArrayDeque<QueuedPacket> queue = new ArrayDeque<>();
-	private Entity target;
+	// filled on the network thread, emptied on the game thread
+	private final ConcurrentLinkedDeque<QueuedPacket> queue =
+		new ConcurrentLinkedDeque<>();
+	private volatile Entity target;
 	private long lastAttackAt;
-	private boolean flushing;
+	private volatile boolean flushing;
 	
 	public BacktrackHack()
 	{

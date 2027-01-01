@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2027 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -14,7 +14,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Locale;
 
 import com.google.gson.Gson;
@@ -36,6 +36,7 @@ import net.wurstclient.hack.Hack;
 import net.wurstclient.settings.SliderSetting;
 import net.wurstclient.settings.SliderSetting.ValueDisplay;
 import net.wurstclient.util.ChatUtils;
+import net.wurstclient.util.RecentEntries;
 import net.wurstclient.util.ServerObserver;
 
 @SearchTags({"kick", "kicked", "disconnect", "forensics", "packet", "flight"})
@@ -49,12 +50,19 @@ public final class KickForensicsHack extends Hack
 		"How many seconds of packets and player state to keep before a kick.",
 		2, 1, 10, 1, ValueDisplay.INTEGER);
 	
-	private final ArrayDeque<PacketEntry> packetEntries = new ArrayDeque<>();
-	private final ArrayDeque<StateEntry> stateEntries = new ArrayDeque<>();
-	private final ArrayDeque<Long> keepAliveC2S = new ArrayDeque<>();
-	private final ArrayDeque<Long> keepAliveS2C = new ArrayDeque<>();
-	private final ArrayDeque<Long> transactionC2S = new ArrayDeque<>();
-	private final ArrayDeque<Long> transactionS2C = new ArrayDeque<>();
+	// filled on the network thread, pruned and read on the game thread too
+	private final RecentEntries<PacketEntry> packetEntries =
+		new RecentEntries<>(entry -> entry.timeMs);
+	private final RecentEntries<StateEntry> stateEntries =
+		new RecentEntries<>(entry -> entry.timeMs);
+	private final RecentEntries<Long> keepAliveC2S =
+		new RecentEntries<>(Long::longValue);
+	private final RecentEntries<Long> keepAliveS2C =
+		new RecentEntries<>(Long::longValue);
+	private final RecentEntries<Long> transactionC2S =
+		new RecentEntries<>(Long::longValue);
+	private final RecentEntries<Long> transactionS2C =
+		new RecentEntries<>(Long::longValue);
 	private long lastDisconnectLogMs = -1L;
 	
 	public KickForensicsHack()
@@ -100,7 +108,7 @@ public final class KickForensicsHack extends Hack
 		double fallDistance = MC.player.fallDistance;
 		int ping = getPlayerPing();
 		
-		stateEntries.addLast(new StateEntry(now, pos, vel, onGround, tick, yaw,
+		stateEntries.add(new StateEntry(now, pos, vel, onGround, tick, yaw,
 			pitch, fallDistance, ping));
 	}
 	
@@ -112,13 +120,13 @@ public final class KickForensicsHack extends Hack
 		String summary = buildPacketSummary("C2S", packet);
 		boolean movement = packet instanceof ServerboundMovePlayerPacket;
 		boolean flightRelated = isFlightRelatedPacket(packet);
-		packetEntries.addLast(
-			new PacketEntry(now, summary, movement, flightRelated, true));
+		packetEntries
+			.add(new PacketEntry(now, summary, movement, flightRelated, true));
 		
 		if(isKeepAlive(packet))
-			keepAliveC2S.addLast(now);
+			keepAliveC2S.add(now);
 		if(isTransaction(packet))
-			transactionC2S.addLast(now);
+			transactionC2S.add(now);
 		
 		pruneOld(now);
 	}
@@ -132,13 +140,13 @@ public final class KickForensicsHack extends Hack
 		boolean movement = packet instanceof ClientboundPlayerPositionPacket
 			|| isMovementRelatedS2C(packet);
 		boolean flightRelated = isFlightRelatedPacket(packet);
-		packetEntries.addLast(
-			new PacketEntry(now, summary, movement, flightRelated, false));
+		packetEntries
+			.add(new PacketEntry(now, summary, movement, flightRelated, false));
 		
 		if(isKeepAlive(packet))
-			keepAliveS2C.addLast(now);
+			keepAliveS2C.add(now);
 		if(isTransaction(packet))
-			transactionS2C.addLast(now);
+			transactionS2C.add(now);
 		
 		pruneOld(now);
 	}
@@ -154,6 +162,8 @@ public final class KickForensicsHack extends Hack
 		
 		lastDisconnectLogMs = now;
 		pruneOld(now);
+		List<PacketEntry> packets = packetEntries.copy();
+		List<StateEntry> states = stateEntries.copy();
 		
 		StringBuilder out = new StringBuilder(8192);
 		out.append("KickForensics @ ")
@@ -184,22 +194,22 @@ public final class KickForensicsHack extends Hack
 		
 		out.append("\n\n-- Player state (last ")
 			.append(windowSeconds.getValueI()).append("s) --");
-		if(stateEntries.isEmpty())
+		if(states.isEmpty())
 			out.append("\n<no player state recorded>");
-		for(StateEntry entry : stateEntries)
+		for(StateEntry entry : states)
 			out.append("\n").append(formatStateEntry(entry, now));
 		
 		out.append("\n\n-- Packets (last ").append(windowSeconds.getValueI())
 			.append("s) --");
-		if(packetEntries.isEmpty())
+		if(packets.isEmpty())
 			out.append("\n<no packets recorded>");
-		for(PacketEntry entry : packetEntries)
+		for(PacketEntry entry : packets)
 			out.append("\n").append(formatPacketEntry(entry, now));
 		
 		out.append("\n\n-- Flight-related packets (last ")
 			.append(windowSeconds.getValueI()).append("s) --");
 		boolean anyFlightRelated = false;
-		for(PacketEntry entry : packetEntries)
+		for(PacketEntry entry : packets)
 			if(entry.flightRelated)
 			{
 				anyFlightRelated = true;
@@ -211,7 +221,7 @@ public final class KickForensicsHack extends Hack
 		out.append("\n\n-- Movement packets sent (last ")
 			.append(windowSeconds.getValueI()).append("s) --");
 		boolean anyMovement = false;
-		for(PacketEntry entry : packetEntries)
+		for(PacketEntry entry : packets)
 			if(entry.movement && entry.c2s)
 			{
 				anyMovement = true;
@@ -238,50 +248,18 @@ public final class KickForensicsHack extends Hack
 	
 	private void pruneOld(long now)
 	{
-		long windowMs = getWindowMs();
-		pruneDeque(packetEntries, now, windowMs);
-		pruneDeque(stateEntries, now, windowMs);
-		pruneTimes(keepAliveC2S, now, windowMs);
-		pruneTimes(keepAliveS2C, now, windowMs);
-		pruneTimes(transactionC2S, now, windowMs);
-		pruneTimes(transactionS2C, now, windowMs);
+		long oldest = now - getWindowMs();
+		packetEntries.removeBefore(oldest);
+		stateEntries.removeBefore(oldest);
+		keepAliveC2S.removeBefore(oldest);
+		keepAliveS2C.removeBefore(oldest);
+		transactionC2S.removeBefore(oldest);
+		transactionS2C.removeBefore(oldest);
 	}
 	
 	private long getWindowMs()
 	{
 		return Math.max(1L, windowSeconds.getValueI()) * 1000L;
-	}
-	
-	private static void pruneDeque(ArrayDeque<? extends TimedEntry> deque,
-		long now, long windowMs)
-	{
-		while(true)
-		{
-			TimedEntry first = deque.peekFirst();
-			if(first == null)
-				return;
-			if(now - first.getTimeMs() > windowMs)
-			{
-				if(deque.pollFirst() == null)
-					return;
-			}else
-				return;
-		}
-	}
-	
-	private static void pruneTimes(ArrayDeque<Long> deque, long now,
-		long windowMs)
-	{
-		while(true)
-		{
-			Long first = deque.peekFirst();
-			if(first == null)
-				return;
-			if(now - first > windowMs)
-				deque.pollFirst();
-			else
-				return;
-		}
 	}
 	
 	private String buildPacketSummary(String dir, Packet<?> packet)
@@ -381,10 +359,10 @@ public final class KickForensicsHack extends Hack
 	
 	private static boolean isTransaction(Packet<?> packet)
 	{
-		String name =
-			packet.getClass().getSimpleName().toLowerCase(Locale.ROOT);
-		return name.contains("transaction") || name.contains("confirm")
-			|| name.contains("ack");
+		// not in lower case: every "pACKet" contains "ack"
+		String name = packet.getClass().getSimpleName();
+		return name.contains("Transaction") || name.contains("Confirm")
+			|| name.contains("Ack");
 	}
 	
 	private String formatPacketEntry(PacketEntry entry, long now)
@@ -405,8 +383,9 @@ public final class KickForensicsHack extends Hack
 			formatDouble(entry.pitch), entry.fallDistance, entry.pingMs);
 	}
 	
-	private static String formatCadence(ArrayDeque<Long> times, long now)
+	private static String formatCadence(RecentEntries<Long> entries, long now)
 	{
+		List<Long> times = entries.copy();
 		if(times.size() < 2)
 			return "<insufficient data>";
 		
@@ -428,7 +407,7 @@ public final class KickForensicsHack extends Hack
 			return "<insufficient data>";
 		
 		long avg = sum / count;
-		long age = now - times.peekLast();
+		long age = now - times.getLast();
 		return avg + "ms avg, " + last + "ms last, " + age + "ms ago";
 	}
 	
@@ -748,12 +727,7 @@ public final class KickForensicsHack extends Hack
 		}
 	}
 	
-	private interface TimedEntry
-	{
-		long getTimeMs();
-	}
-	
-	private static final class PacketEntry implements TimedEntry
+	private static final class PacketEntry
 	{
 		private final long timeMs;
 		private final String summary;
@@ -770,15 +744,9 @@ public final class KickForensicsHack extends Hack
 			this.flightRelated = flightRelated;
 			this.c2s = c2s;
 		}
-		
-		@Override
-		public long getTimeMs()
-		{
-			return timeMs;
-		}
 	}
 	
-	private static final class StateEntry implements TimedEntry
+	private static final class StateEntry
 	{
 		private final long timeMs;
 		private final Vec3 pos;
@@ -803,12 +771,6 @@ public final class KickForensicsHack extends Hack
 			this.pitch = pitch;
 			this.fallDistance = fallDistance;
 			this.pingMs = pingMs;
-		}
-		
-		@Override
-		public long getTimeMs()
-		{
-			return timeMs;
 		}
 	}
 }

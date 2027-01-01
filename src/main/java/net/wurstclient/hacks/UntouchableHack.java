@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
@@ -51,6 +52,7 @@ import net.wurstclient.settings.CheckboxSetting;
 import net.wurstclient.settings.EnumSetting;
 import net.wurstclient.settings.SliderSetting;
 import net.wurstclient.settings.SliderSetting.ValueDisplay;
+import net.wurstclient.util.EntityUtils;
 
 @SearchTags({"untouchable", "dodge hvh", "hacker vs hacker", "anti mace",
 	"anti spear", "anti sword", "anti axe", "mace dodge", "spear dodge"})
@@ -334,6 +336,12 @@ public final class UntouchableHack extends Hack
 			return;
 		}
 		
+		// network thread: the game thread can end the world at any moment, and
+		// an exception here disconnects, so the player is read only once
+		LocalPlayer self = MC.player;
+		if(self == null)
+			return;
+		
 		int id;
 		Vec3 position;
 		if(packet instanceof ClientboundTeleportEntityPacket teleport)
@@ -345,9 +353,10 @@ public final class UntouchableHack extends Hack
 			id = sync.id();
 			position = sync.values().position();
 		}else if(packet instanceof ClientboundMoveEntityPacket move
-			&& move.hasPosition() && MC.level != null)
+			&& move.hasPosition())
 		{
-			Entity movedEntity = move.getEntity(MC.level);
+			Entity movedEntity =
+				EntityUtils.getOnNetworkThread(move::getEntity);
 			if(movedEntity == null)
 				return;
 			id = movedEntity.getId();
@@ -356,22 +365,22 @@ public final class UntouchableHack extends Hack
 		}else
 			return;
 		
-		if(MC.player == null || MC.level == null || position == null)
+		if(position == null)
 			return;
 		int movingEntityId = id;
 		Vec3 incomingPosition = position;
 		MC.execute(
 			() -> handleIncomingPosition(movingEntityId, incomingPosition));
-		Entity entity = MC.level.getEntity(id);
-		if(!(entity instanceof Player player) || player == MC.player
+		Entity entity = EntityUtils
+			.getOnNetworkThread(level -> level.getEntity(movingEntityId));
+		if(!(entity instanceof Player player) || player == self
 			|| isIgnoredPlayer(player) || !isHoldingMace(player))
 			return;
 		
 		Vec3 oldPosition = entity.position();
 		boolean suddenRise = position.y - oldPosition.y >= 1.25;
-		boolean aboveUs = position.y - MC.player.getY() >= 1.25;
-		double horizontalSq =
-			horizontalDistanceSqr(position, MC.player.position());
+		boolean aboveUs = position.y - self.getY() >= 1.25;
+		double horizontalSq = horizontalDistanceSqr(position, self.position());
 		if(suddenRise && aboveUs
 			&& horizontalSq <= square(reachAllowance.getValue()))
 		{

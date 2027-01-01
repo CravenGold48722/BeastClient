@@ -148,10 +148,6 @@ public final class PortedFeaturesTest extends SingleplayerTest
 		testPortedCommandsAndOtfs(failed);
 		testItemPhysics();
 		
-		if(!failed.isEmpty())
-			throw new RuntimeException(
-				"Ported features failed: " + String.join("; ", failed));
-		
 		// clean up (some of them move you)
 		runCommand("tp @s 0 -57 0 0 0");
 		clearInventory();
@@ -159,6 +155,11 @@ public final class PortedFeaturesTest extends SingleplayerTest
 		clearParticles();
 		clearToasts();
 		context.waitTicks(7);
+		
+		// only now, or the tests after this one fail as well
+		if(!failed.isEmpty())
+			throw new RuntimeException(
+				"Ported features failed: " + String.join("; ", failed));
 	}
 	
 	/**

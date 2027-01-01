@@ -207,14 +207,16 @@ public final class NbtSizeCounterHack extends Hack implements
 	@Override
 	public void onReceivedPacket(PacketInputEvent event)
 	{
-		if(MC.level == null)
-			return;
-		
-		if(!(event
-			.getPacket() instanceof ClientboundSetEntityDataPacket update))
-			return;
-		
-		if(!(MC.level.getEntity(update.id()) instanceof ItemEntity))
+		// network thread: the level and packetItemEstimates belong to the game
+		// thread (changing the map here crashed scanFloorItems())
+		if(event.getPacket() instanceof ClientboundSetEntityDataPacket update)
+			MC.execute(() -> estimateItem(update));
+	}
+	
+	private void estimateItem(ClientboundSetEntityDataPacket update)
+	{
+		if(!isEnabled() || MC.level == null
+			|| !(MC.level.getEntity(update.id()) instanceof ItemEntity))
 			return;
 		
 		ItemStack stack = extractItemStackFromEntityDataPacket(update);

@@ -7,11 +7,13 @@
  */
 package net.wurstclient.util;
 
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -28,6 +30,28 @@ public enum EntityUtils
 	
 	protected static final WurstClient WURST = WurstClient.INSTANCE;
 	protected static final Minecraft MC = WurstClient.MC;
+	
+	/**
+	 * Looks up an entity from a packet listener, or null. The game thread may
+	 * be growing the world's entity list at that very moment, and then looking
+	 * into it can throw, which would disconnect the player.
+	 */
+	public static Entity getOnNetworkThread(
+		Function<ClientLevel, Entity> lookUp)
+	{
+		ClientLevel level = MC.level;
+		if(level == null)
+			return null;
+		
+		try
+		{
+			return lookUp.apply(level);
+			
+		}catch(ArrayIndexOutOfBoundsException e)
+		{
+			return null;
+		}
+	}
 	
 	public static Stream<Entity> getAttackableEntities()
 	{

@@ -109,9 +109,10 @@ public final class ChatTranslatorHack extends Hack
 		String translated = GoogleTranslate.translate(message,
 			fromLang.getValue(), toLang.getValue());
 		
+		// (on its own thread here; the chat belongs to the game thread)
 		if(translated != null)
-			MC.gui.getChat()
-				.addClientSystemMessage(toLang.prefixText(translated));
+			MC.execute(() -> MC.gui.getChat()
+				.addClientSystemMessage(toLang.prefixText(translated)));
 	}
 	
 	@Override

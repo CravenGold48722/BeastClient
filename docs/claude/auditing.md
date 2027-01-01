@@ -46,6 +46,13 @@ fork-only), then **measure** (12–13). Don't stop at the first finding in a fil
    copies or concurrent types; never call `entry.getKey()` after removing it from an
    `IdentityHashMap` (the `KeyPresser` crash). Also count threads: *found* NewChunks started one
    thread per loaded chunk (thousands on join) → one shared `MinPriorityThreadFactory` executor.
+   *Found 2026-12-31:* KickForensics (ported 10-18) crashed every server transfer with a shared
+   `ArrayDeque`, and no test saw it: they only switched hacks on for 5 ticks in a quiet world. Now
+   gametest `PacketThreadsTest` (`gametest packetthreads`) fires packets from a second thread at
+   every hack with a packet listener; it found the same in NbtSizeCounter and SimulationSonar. By
+   reading: StaffMonitor (`new HashMap<>(synchronizedMap)` walks it **without** its lock),
+   PacketTools (every packet, whatever the settings), DamageESP (`level.getEntity` off thread).
+   The test can't see code that skips singleplayer (PlayerSonar) or other background threads.
 7. **Parallel streams.** `EntityUtils.getAttackableEntities()` and friends are parallel, so every
    filter/comparator they call must be read-only. *Found:* `EntitySpeedTracker.getTopSpeed`
    pruned its map from inside a filter (data race) → reads filter, only `record()` prunes.

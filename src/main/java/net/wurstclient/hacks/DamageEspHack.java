@@ -23,6 +23,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
@@ -80,6 +82,12 @@ public final class DamageEspHack extends Hack
 		false);
 	
 	private final Map<UUID, Float> trackedHealth = new ConcurrentHashMap<>();
+	/**
+	 * The entities as of the last tick. Packets arrive on the network thread,
+	 * which must not look them up in the level while the game changes it.
+	 */
+	private final Map<Integer, LivingEntity> trackedEntities =
+		new ConcurrentHashMap<>();
 	private final Map<Integer, PendingDamage> pendingDamage =
 		new ConcurrentHashMap<>();
 	private final Map<UUID, DamageBurst> damageBursts =
@@ -104,6 +112,7 @@ public final class DamageEspHack extends Hack
 	protected void onEnable()
 	{
 		trackedHealth.clear();
+		trackedEntities.clear();
 		popups.clear();
 		pendingDamage.clear();
 		damageBursts.clear();
@@ -119,6 +128,7 @@ public final class DamageEspHack extends Hack
 		EVENTS.remove(RenderListener.class, this);
 		EVENTS.remove(PacketInputListener.class, this);
 		trackedHealth.clear();
+		trackedEntities.clear();
 		popups.clear();
 		pendingDamage.clear();
 		damageBursts.clear();
@@ -143,6 +153,7 @@ public final class DamageEspHack extends Hack
 		if(MC.level == null)
 		{
 			trackedHealth.clear();
+			trackedEntities.clear();
 			popups.clear();
 			pendingDamage.clear();
 			damageBursts.clear();
@@ -154,6 +165,7 @@ public final class DamageEspHack extends Hack
 		pendingDamage.entrySet()
 			.removeIf(entry -> now - entry.getValue().createdTick > 5);
 		Set<UUID> seen = new HashSet<>();
+		Set<Integer> seenIds = new HashSet<>();
 		for(Entity entity : MC.level.entitiesForRendering())
 		{
 			if(!(entity instanceof LivingEntity living) || !shouldTrack(living))
@@ -164,9 +176,14 @@ public final class DamageEspHack extends Hack
 			
 			float currentHealth = getTrackedHealthValue(living);
 			trackedHealth.put(id, currentHealth);
+			trackedEntities.put(entity.getId(), living);
+			seenIds.add(entity.getId());
 		}
 		
 		trackedHealth.keySet().removeIf(id -> !seen.contains(id));
+		// by ID: your own UUID stays the same on the next server, and the old
+		// player would keep the whole old world in memory
+		trackedEntities.keySet().retainAll(seenIds);
 		popups
 			.removeIf(popup -> popup.ageTicks(now) > fadeTime.getValue() + 2.0);
 	}
@@ -230,11 +247,12 @@ public final class DamageEspHack extends Hack
 	private void handleEntityDataPacket(ClientboundSetEntityDataPacket packet)
 	{
 		int entityId = packet.id();
-		Entity entity = MC.level.getEntity(entityId);
-		if(!(entity instanceof LivingEntity living) || !shouldTrack(living))
+		ClientLevel level = MC.level;
+		LivingEntity living = trackedEntities.get(entityId);
+		if(level == null || living == null || !shouldTrack(living))
 			return;
 		
-		UUID id = entity.getUUID();
+		UUID id = living.getUUID();
 		float oldHealth =
 			trackedHealth.getOrDefault(id, getTrackedHealthValue(living));
 		for(var dataValue : packet.packedItems())
@@ -251,11 +269,12 @@ public final class DamageEspHack extends Hack
 			float damage = oldHealth - newHealth;
 			if(damage > DAMAGE_EPSILON)
 			{
-				spawnPopup(living, damage);
+				spawnPopup(living, damage, level.getGameTime());
 				PendingDamage pending = pendingDamage.remove(entityId);
 				if(pending != null
-					&& pending.createdTick + 5 >= MC.level.getGameTime())
-					recordChatDamage(living, damage, pending.weapon);
+					&& pending.createdTick + 5 >= level.getGameTime())
+					MC.execute(
+						() -> recordChatDamage(living, damage, pending.weapon));
 			}
 			break;
 		}
@@ -263,17 +282,19 @@ public final class DamageEspHack extends Hack
 	
 	private void handleDamageEvent(ClientboundDamageEventPacket packet)
 	{
-		if(!chatInfo.isChecked() || MC.player == null || MC.level == null
-			|| packet.sourceCauseId() != MC.player.getId())
+		LocalPlayer player = MC.player;
+		ClientLevel level = MC.level;
+		if(!chatInfo.isChecked() || player == null || level == null
+			|| packet.sourceCauseId() != player.getId())
 			return;
 		
-		Entity target = MC.level.getEntity(packet.entityId());
-		if(!(target instanceof LivingEntity living) || !shouldTrack(living))
+		LivingEntity living = trackedEntities.get(packet.entityId());
+		if(living == null || !shouldTrack(living))
 			return;
 		
-		String weapon = getHeldItemName();
+		String weapon = getHeldItemName(player);
 		pendingDamage.put(packet.entityId(),
-			new PendingDamage(weapon, MC.level.getGameTime()));
+			new PendingDamage(weapon, level.getGameTime()));
 	}
 	
 	private void recordChatDamage(LivingEntity target, float damage,
@@ -285,6 +306,9 @@ public final class DamageEspHack extends Hack
 		String amount = formatDamage(damage);
 		ChatUtils.message("You did " + amount + " HP damage to "
 			+ target.getName().getString() + " with " + weapon + ".");
+		
+		if(MC.level == null)
+			return;
 		
 		UUID id = target.getUUID();
 		DamageBurst burst = damageBursts.computeIfAbsent(id,
@@ -323,13 +347,13 @@ public final class DamageEspHack extends Hack
 		});
 	}
 	
-	private String getHeldItemName()
+	private String getHeldItemName(LocalPlayer player)
 	{
-		if(MC.player == null || MC.player.getMainHandItem().isEmpty())
+		if(player.getMainHandItem().isEmpty())
 			return "UNKNOWN";
 		
 		String name = BuiltInRegistries.ITEM
-			.getKey(MC.player.getMainHandItem().getItem()).getPath();
+			.getKey(player.getMainHandItem().getItem()).getPath();
 		return name.replace('_', ' ').toUpperCase(Locale.ROOT);
 	}
 	
@@ -338,11 +362,8 @@ public final class DamageEspHack extends Hack
 		return String.format(Locale.ROOT, "%.1f seconds", ticks / 20.0);
 	}
 	
-	private void spawnPopup(LivingEntity entity, float damage)
+	private void spawnPopup(LivingEntity entity, float damage, long gameTime)
 	{
-		if(MC.level == null)
-			return;
-		
 		double x = entity.getX();
 		double y = entity.getY() + entity.getBbHeight() * 0.62;
 		double z = entity.getZ();
@@ -351,7 +372,7 @@ public final class DamageEspHack extends Hack
 		double rise = 0.045 + random.nextDouble() * 0.02;
 		
 		popups.add(new DamagePopup(formatDamage(damage), x, y, z, driftX,
-			driftZ, rise, MC.level.getGameTime()));
+			driftZ, rise, gameTime));
 	}
 	
 	private String formatDamage(float damage)

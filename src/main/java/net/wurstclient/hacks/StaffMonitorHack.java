@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.io.InputStream;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
@@ -235,15 +236,16 @@ public final class StaffMonitorHack extends Hack
 	private boolean hiddenPlayerAlertsActive;
 	private int lastObservedServerOnlineCount = -1;
 	private boolean serverHasVanish;
-	private final Map<UUID, Long> vanishCandidates =
-		Collections.synchronizedMap(new HashMap<>());
+	// The network thread changes these too. (Copying a synchronizedMap isn't
+	// safe either: the copy walks through it without its lock.)
+	private final Map<UUID, Long> vanishCandidates = new ConcurrentHashMap<>();
 	private final Map<UUID, Long> pendingVanishCycles =
-		Collections.synchronizedMap(new HashMap<>());
+		new ConcurrentHashMap<>();
 	private final Map<UUID, Long> recentEntitySpawns =
-		Collections.synchronizedMap(new HashMap<>());
+		new ConcurrentHashMap<>();
 	private final List<PlayerInfoEvent> pendingPlayerInfoEvents =
 		Collections.synchronizedList(new ArrayList<>());
-	private final Map<UUID, String> playerNames = new HashMap<>();
+	private final Map<UUID, String> playerNames = new ConcurrentHashMap<>();
 	private int staffQuitTicks = -1;
 	private String staffQuitReason;
 	
@@ -478,6 +480,8 @@ public final class StaffMonitorHack extends Hack
 	private void processPlayerInfoEvents()
 	{
 		long now = System.currentTimeMillis();
+		// only the last 1.5 s are ever asked for, and every mob adds one
+		recentEntitySpawns.values().removeIf(time -> now - time >= 1500);
 		List<PlayerInfoEvent> ready = new ArrayList<>();
 		synchronized(pendingPlayerInfoEvents)
 		{

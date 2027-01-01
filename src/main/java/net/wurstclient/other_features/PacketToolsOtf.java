@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -27,6 +26,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.Base64;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -169,19 +170,23 @@ public final class PacketToolsOtf extends OtherFeature
 	private final Set<String> delayS2C = new LinkedHashSet<>();
 	private final Set<String> delayC2S = new LinkedHashSet<>();
 	
-	private final ArrayDeque<QueuedPacket> delayedIncoming = new ArrayDeque<>();
-	private final ArrayDeque<QueuedPacket> delayedOutgoing = new ArrayDeque<>();
-	private final Set<Packet<?>> bypassOutput =
-		Collections.newSetFromMap(new IdentityHashMap<>());
+	// Both the network thread and the game thread use these, and every packet
+	// goes into the discovered ones, no matter which settings are on.
+	private final ConcurrentLinkedDeque<QueuedPacket> delayedIncoming =
+		new ConcurrentLinkedDeque<>();
+	private final ConcurrentLinkedDeque<QueuedPacket> delayedOutgoing =
+		new ConcurrentLinkedDeque<>();
+	private final Set<Packet<?>> bypassOutput = Collections
+		.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 	
-	private final TreeSet<String> discoveredS2C =
-		new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-	private final TreeSet<String> discoveredC2S =
-		new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-	private final TreeSet<String> discoveredUnknownS2C =
-		new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-	private final TreeSet<String> discoveredUnknownC2S =
-		new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+	private final Set<String> discoveredS2C =
+		new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
+	private final Set<String> discoveredC2S =
+		new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
+	private final Set<String> discoveredUnknownS2C =
+		new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
+	private final Set<String> discoveredUnknownC2S =
+		new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
 	
 	private boolean lastDelayEnabledState;
 	private boolean lastLoggingState;
@@ -656,10 +661,10 @@ public final class PacketToolsOtf extends OtherFeature
 		while(!delayedIncoming.isEmpty())
 		{
 			QueuedPacket queued = delayedIncoming.peekFirst();
-			if(!forceAll && queued.releaseTick > now)
+			if(queued == null || !forceAll && queued.releaseTick > now)
 				break;
 			
-			delayedIncoming.removeFirst();
+			delayedIncoming.pollFirst();
 			applyIncomingPacket(queued.packet);
 		}
 	}
@@ -679,10 +684,10 @@ public final class PacketToolsOtf extends OtherFeature
 		while(!delayedOutgoing.isEmpty())
 		{
 			QueuedPacket queued = delayedOutgoing.peekFirst();
-			if(!forceAll && queued.releaseTick > now)
+			if(queued == null || !forceAll && queued.releaseTick > now)
 				break;
 			
-			delayedOutgoing.removeFirst();
+			delayedOutgoing.pollFirst();
 			bypassOutput.add(queued.packet);
 			connection.send(queued.packet);
 		}

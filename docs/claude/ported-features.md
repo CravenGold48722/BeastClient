@@ -36,6 +36,8 @@ each built, smoke-tested and shipped. Rules that came out of it:
   Netty-thread callbacks only set flags (ServerObserver -> AntiCheatDetect via
   `MC.execute`); ChestRecorder's per-snapshot `new Timer()` threads became one scheduler
   that runs on the client thread.
+- A port with a packet listener: run `gametest packetthreads` too, and try the moment it's made for
+  (a kick, a transfer, a death) - KickForensics passed `ported` and crashed on the first transfer.
 - Gametest `PortedFeaturesTest` (`gametest ported`) switches every ported hack on and off
   (looking at the sky), opens a chest and the inventory with ChestSearch/EnchantmentHandler
   on, and must end clean. Add each new batch to its list.

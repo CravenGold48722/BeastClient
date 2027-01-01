@@ -19,6 +19,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -325,11 +327,12 @@ public final class PlayerSonarHack extends Hack
 		ping.lastOldId = oldId;
 		ping.lastNewId = newId;
 		
-		if(chatAlerts.isChecked() && now - ping.lastAlertMs >= 300L)
+		LocalPlayer player = MC.player;
+		if(player != null && chatAlerts.isChecked()
+			&& now - ping.lastAlertMs >= 300L)
 		{
-			int distanceBlocks = (int)Math
-				.round(Math.sqrt(ping.pos.distToCenterSqr(MC.player.getX(),
-					MC.player.getY(), MC.player.getZ())));
+			int distanceBlocks = (int)Math.round(Math.sqrt(ping.pos
+				.distToCenterSqr(player.getX(), player.getY(), player.getZ())));
 			String rangeSuffix = onlyBeyondPlayerEspRange.isChecked()
 				? String.format(" (%db away, outside %.0fb).", distanceBlocks,
 					PLAYER_ESP_LIMIT_BLOCKS)
@@ -367,7 +370,9 @@ public final class PlayerSonarHack extends Hack
 				return cached.state;
 		}
 		
-		return MC.level.getBlockState(pos);
+		// (network thread: the world can end between a check and its use)
+		ClientLevel level = MC.level;
+		return level == null ? null : level.getBlockState(pos);
 	}
 	
 	@Override
@@ -444,11 +449,12 @@ public final class PlayerSonarHack extends Hack
 	
 	private boolean isBeyondPlayerEspRange(BlockPos pos)
 	{
-		if(MC.player == null || pos == null)
+		LocalPlayer player = MC.player;
+		if(player == null || pos == null)
 			return false;
 		
 		Vec3 center = Vec3.atCenterOf(pos);
-		return MC.player.position().distanceToSqr(center) > PLAYER_ESP_LIMIT_SQ;
+		return player.position().distanceToSqr(center) > PLAYER_ESP_LIMIT_SQ;
 	}
 	
 	private boolean isInAllowedRange(BlockPos pos)

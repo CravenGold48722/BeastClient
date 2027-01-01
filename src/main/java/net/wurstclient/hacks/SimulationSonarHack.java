@@ -11,6 +11,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import java.awt.Color;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,6 +35,8 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetSimulationDistancePacket;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
@@ -53,6 +56,7 @@ import net.wurstclient.settings.EnumSetting;
 import net.wurstclient.settings.SliderSetting;
 import net.wurstclient.settings.SliderSetting.ValueDisplay;
 import net.wurstclient.util.ChatUtils;
+import net.wurstclient.util.EntityUtils;
 import net.wurstclient.util.RenderUtils;
 
 /**
@@ -156,6 +160,8 @@ public final class SimulationSonarHack extends Hack
 	private final Map<Integer, EntityState> entities =
 		new ConcurrentHashMap<>();
 	private final ArrayDeque<Position> playerPath = new ArrayDeque<>();
+	/** The other players' chunks as of the last tick. */
+	private List<ChunkPos> otherPlayers = List.of();
 	// Loaded-chunk age and recent local simulation coverage are
 	// tracked separately so unloaded detection markers can remain visible.
 	private final Map<Long, Long> loadedChunks = new ConcurrentHashMap<>();
@@ -220,7 +226,7 @@ public final class SimulationSonarHack extends Hack
 	}
 	
 	@Override
-	protected void onEnable()
+	protected synchronized void onEnable()
 	{
 		EVENTS.add(PacketInputListener.class, this);
 		EVENTS.add(UpdateListener.class, this);
@@ -244,7 +250,7 @@ public final class SimulationSonarHack extends Hack
 	}
 	
 	@Override
-	protected void onDisable()
+	protected synchronized void onDisable()
 	{
 		EVENTS.remove(PacketInputListener.class, this);
 		EVENTS.remove(UpdateListener.class, this);
@@ -278,11 +284,12 @@ public final class SimulationSonarHack extends Hack
 	
 	private void refreshDistanceState()
 	{
-		if(MC.level == null)
+		ClientLevel world = MC.level;
+		if(world == null)
 			return;
 		if(simulationDistance < 0)
 		{
-			int serverDistance = MC.level.getServerSimulationDistance();
+			int serverDistance = world.getServerSimulationDistance();
 			if(serverDistance > 0)
 				simulationDistance = serverDistance;
 		}
@@ -303,8 +310,12 @@ public final class SimulationSonarHack extends Hack
 	}
 	
 	@Override
-	public void onReceivedPacket(PacketInputEvent event)
+	public synchronized void onReceivedPacket(PacketInputEvent event)
 	{
+		// This runs on the network thread: block changes have to be compared
+		// with the world before the game applies them. Everything it shares
+		// with the game thread is behind this lock - the samples used to
+		// change while recalculate() walked them, which crashed the game.
 		if(isFreecamActive())
 			return;
 		
@@ -439,7 +450,7 @@ public final class SimulationSonarHack extends Hack
 	private void move(ClientboundMoveEntityPacket p)
 	{
 		int id = packetId(p);
-		Entity live = MC.level == null ? null : p.getEntity(MC.level);
+		Entity live = EntityUtils.getOnNetworkThread(p::getEntity);
 		if(live != null)
 			id = live.getId();
 		EntityState e = entities.get(id);
@@ -471,7 +482,8 @@ public final class SimulationSonarHack extends Hack
 	private void sync(ClientboundEntityPositionSyncPacket p)
 	{
 		Vec3 position = p.values().position();
-		Entity live = MC.level == null ? null : MC.level.getEntity(p.id());
+		Entity live =
+			EntityUtils.getOnNetworkThread(world -> world.getEntity(p.id()));
 		EntityState existing = entities.get(p.id());
 		Vec3 previous = existing == null ? position : existing.position;
 		Vec3 movement = position.subtract(previous);
@@ -495,9 +507,10 @@ public final class SimulationSonarHack extends Hack
 	{
 		int id = packetId(p);
 		EntityState e = entities.get(id);
-		if(e == null && MC.level != null)
+		if(e == null)
 		{
-			Entity live = MC.level.getEntity(id);
+			Entity live =
+				EntityUtils.getOnNetworkThread(world -> world.getEntity(id));
 			if(live != null)
 			{
 				e = new EntityState(live.getId(), live.getType().toString(),
@@ -574,9 +587,10 @@ public final class SimulationSonarHack extends Hack
 	
 	private void block(BlockPos pos, BlockState next)
 	{
-		if(MC.level == null)
+		ClientLevel world = MC.level;
+		if(world == null)
 			return;
-		BlockState old = MC.level.getBlockState(pos);
+		BlockState old = world.getBlockState(pos);
 		if(old.equals(next))
 			return;
 		boolean fluid =
@@ -661,12 +675,13 @@ public final class SimulationSonarHack extends Hack
 	private void add(ChunkPos pos, EntityState entity, double amount,
 		Evidence kind, long sourceKey)
 	{
-		if(MC.player == null || pos == null)
+		LocalPlayer self = MC.player;
+		if(self == null || pos == null)
 			return;
 		long now = System.currentTimeMillis();
 		if(!canScoreEvidence(now))
 			return;
-		ChunkPos player = MC.player.chunkPosition();
+		ChunkPos player = self.chunkPosition();
 		int d = Math.max(Math.abs(pos.x() - player.x()),
 			Math.abs(pos.z() - player.z()));
 		if(d < simulationDistance + 2 || d > viewDistance
@@ -796,16 +811,12 @@ public final class SimulationSonarHack extends Hack
 	{
 		if(inRecentPath(pos))
 			return true;
-		if(!ignorePlayers.isChecked() || MC.level == null)
+		if(!ignorePlayers.isChecked())
 			return false;
-		for(Player p : MC.level.players())
-			if(p != MC.player && p.isAlive())
-			{
-				ChunkPos c = p.chunkPosition();
-				if(Math.max(Math.abs(pos.x() - c.x()),
-					Math.abs(pos.z() - c.z())) <= simulationDistance + 1)
-					return true;
-			}
+		for(ChunkPos c : otherPlayers)
+			if(Math.max(Math.abs(pos.x() - c.x()),
+				Math.abs(pos.z() - c.z())) <= simulationDistance + 1)
+				return true;
 		return Math.max(Math.abs(pos.x() - local.x()),
 			Math.abs(pos.z() - local.z())) <= simulationDistance + 1;
 	}
@@ -823,7 +834,7 @@ public final class SimulationSonarHack extends Hack
 	}
 	
 	@Override
-	public void onUpdate()
+	public synchronized void onUpdate()
 	{
 		if(isFreecamActive())
 			return;
@@ -854,6 +865,14 @@ public final class SimulationSonarHack extends Hack
 		}
 		refreshDistanceState();
 		announceStatus();
+		
+		// (the network thread can't go through the level's own list: someone
+		// joining at that moment would throw there and disconnect)
+		ArrayList<ChunkPos> players = new ArrayList<>();
+		for(Player player : MC.level.players())
+			if(player != MC.player && player.isAlive())
+				players.add(player.chunkPosition());
+		otherPlayers = players;
 		
 		long now = System.currentTimeMillis();
 		updateLocalMovement(now);
@@ -1137,7 +1156,7 @@ public final class SimulationSonarHack extends Hack
 	}
 	
 	@Override
-	public void onRender(PoseStack matrices, float partialTicks)
+	public synchronized void onRender(PoseStack matrices, float partialTicks)
 	{
 		if(isFreecamActive() || !render.isChecked() || MC.player == null)
 			return;

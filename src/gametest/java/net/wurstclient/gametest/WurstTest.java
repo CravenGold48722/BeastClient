@@ -289,6 +289,7 @@ public class WurstTest implements FabricClientGameTest
 		run(new RestockHackTest(context, spContext));
 		run(new XRayHackTest(context, spContext));
 		run(new PortedFeaturesTest(context, spContext));
+		run(new PacketThreadsTest(context, spContext));
 		run(new AntiHideTest(context, spContext));
 		run(new AutoQueueTest(context, spContext));
 		

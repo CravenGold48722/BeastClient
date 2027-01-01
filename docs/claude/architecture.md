@@ -271,6 +271,19 @@ Keybinds map a key name to a command string (`KeybindProcessor` → `CmdProcesso
   (`FaceTargetSetting`), auto-attack, auto-combo (sprint-reset hits), "Aura-Farming" 360 spin,
   dodging (random A/D strafes with min/max distance sliders), a switch-target key, and a **music
   player** (WAV files from `.minecraft/wurst/music/` via `FileSetting`, volume/loop/play-when).
+- **`AutoQueueHack`** (user, 2027-01-01) — queues again after every fight and films the session into
+  one mp4 in `Videos\Beast PvP`, with a `.txt` next to it that gives the video time of every queue,
+  fight and result (use those times with `vw sheet`). It knows no server's menus:
+  `autoqueue/QueueLearner` watches the player queue once (item, command, menu clicks) and the
+  "Queue steps" setting keeps that. "In the lobby" = the item to queue with is in the hotbar.
+  Messages of pvplegacy/pvphq are in the user's logs; pvpclub says nothing in chat when queueing.
+  `util/GameRecorder` runs ffmpeg's `gfxcapture` on the window handle (only that window, also when
+  covered; nothing while minimized) with the Intel encoder (17% of one core), else x264. ffmpeg only
+  reads its "q" key while the window draws, so a frozen one is killed; the mp4 is fragmented, so it
+  still plays. No picture for 4 s starts a new part, parts are joined at the end. **Never film the
+  monitor** (`ddagrab`, `monitor_idx`), not even in a test: a test window that had minimized itself
+  filmed the user's browser (2027-01-02). Window capture in real fullscreen is untested.
+  Gametest `AutoQueueTest` (pretend duel server).
 - Extra combat hacks not in upstream: **`MaceDmgHack`** (fake-Y packet burst for
   mace damage), **`MaceAssistHack`** (below). Also present: Instacart, MassTpa, KillPotion,
   MileyCyrus, HeadRoll, ItemGenerator, BuildRandom, ForceOp, CrashChest, AutoLibrarian.
